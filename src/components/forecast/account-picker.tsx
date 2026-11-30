@@ -1,15 +1,21 @@
 import Link from "next/link";
 import type { AccountSeries } from "@/features/forecast/engine";
 
-/** One forecast account at a time: the chosen one in bold, the others as links. Hidden with only one. */
+/**
+ * One forecast account at a time: the chosen one in bold, the others as links.
+ * Hidden with only one. Where a page can show them together, `allHref` adds
+ * "All accounts" (chosen when `selected` is null).
+ */
 export function AccountPicker({
   charted,
   selected,
   hrefFor,
+  allHref,
 }: {
   charted: readonly AccountSeries[];
-  selected: AccountSeries;
+  selected: AccountSeries | null;
   hrefFor: (accountId: string) => string;
+  allHref?: string;
 }) {
   if (charted.length < 2) return null;
   return (
@@ -25,6 +31,16 @@ export function AccountPicker({
           </Link>
         ),
       )}
+      {allHref !== undefined &&
+        (selected === null ? (
+          <strong className="pill" aria-current="true">
+            All accounts
+          </strong>
+        ) : (
+          <Link className="pill" href={allHref}>
+            All accounts
+          </Link>
+        ))}
     </nav>
   );
 }

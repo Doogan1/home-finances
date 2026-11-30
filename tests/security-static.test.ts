@@ -88,6 +88,8 @@ describe("secrets stay on the server", () => {
       "src/features/forecast/engine.ts", // pure: the forecast itself
       "src/features/forecast/attention.ts", // pure: Needs attention and the next 7 days
       "src/features/forecast/chart.ts", // pure: chart geometry
+      "src/features/forecast/chart-view.ts", // pure: which days of the chart are in view; run in the browser
+      "src/features/forecast/chart-data.ts", // pure: accounts' balances lined up on one run of dates
       "src/features/forecast/effect.ts", // pure: an edit's effect on the lowest point, run by the panel in the browser
       "src/features/forecast/register.ts", // pure: the Register's rows
       "src/features/forecast/calendar.ts", // pure: the Calendar's month grid

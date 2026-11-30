@@ -103,4 +103,61 @@ test("Home shows each account's forecast, what needs attention and the next 7 da
   await expect(page).toHaveURL(new RegExp(`account=${savings}$`));
   await expect(forecast.getByRole("img", { name: /^E2E Home Savings: end-of-day balance/ })).toBeVisible();
   await expect(forecast.locator("figcaption")).toContainText(`Lowest $500.00 on ${shown(now)}`);
+
+  // Further ahead: the chart opens on three months and reaches a year; the figures above keep their 90 days.
+  await page.goto(`/?account=${spend}`);
+  const caption = forecast.locator("figcaption");
+  const ranges = forecast.getByRole("group", { name: "How far ahead" });
+  const zoom = forecast.getByRole("group", { name: "Zoom and move" });
+  await expect(ranges.getByRole("button", { name: "3 months" })).toHaveAttribute("aria-pressed", "true");
+  await expect(caption).toContainText(`${shown(now)} to ${shown(plusDays(now, 89))}`);
+  await ranges.getByRole("button", { name: "1 year" }).click();
+  await expect(caption).toContainText(`${shown(now)} to ${shown(plusDays(now, 364))}`);
+  await expect(caption).toContainText(`Lowest $200.00 on ${shown(plusDays(now, 5))}`);
+  await expect(zoom.getByRole("button", { name: "Zoom out" })).toBeDisabled();
+  await expect(zoom.getByRole("button", { name: "Later" })).toBeDisabled();
+
+  // Zoom in about the middle (a year becomes 243 days), then move, by button and by keyboard.
+  await zoom.getByRole("button", { name: "Zoom in" }).click();
+  await expect(caption).toContainText(`${shown(plusDays(now, 61))} to ${shown(plusDays(now, 303))}`);
+  await expect(ranges.getByRole("button", { name: "1 year" })).toHaveAttribute("aria-pressed", "false");
+  await zoom.getByRole("button", { name: "Later" }).click();
+  await expect(caption).toContainText(`${shown(plusDays(now, 122))} to ${shown(plusDays(now, 364))}`);
+  await day.focus();
+  await page.keyboard.press("Home");
+  await expect(day).toHaveAttribute("aria-valuetext", `${shown(now)}: $2,000.00`);
+  await expect(caption).toContainText(`${shown(now)} to ${shown(plusDays(now, 242))}`);
+  await page.keyboard.press("-");
+  await expect(caption).toContainText(`${shown(now)} to ${shown(plusDays(now, 364))}`);
+  // Ctrl+scroll zooms too, and plain scrolling is left to the page.
+  await day.hover();
+  await page.mouse.wheel(0, -200);
+  await expect(caption).toContainText(`${shown(now)} to ${shown(plusDays(now, 364))}`);
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -100);
+  await page.keyboard.up("Control");
+  await expect(caption).not.toContainText(`to ${shown(plusDays(now, 364))}`);
+  await ranges.getByRole("button", { name: "6 months" }).click();
+  await expect(caption).toContainText(`${shown(now)} to ${shown(plusDays(now, 181))}`);
+
+  // Every account on one chart, with a total and a legend that hides and shows lines.
+  await forecast.getByRole("navigation", { name: "Accounts in the forecast" }).getByRole("link", { name: "All accounts" }).click();
+  await expect(page).toHaveURL(/account=all$/);
+  await expect(forecast.getByRole("img", { name: /^All accounts: end-of-day balance/ })).toBeVisible();
+  await expect(forecast).toContainText("All accounts, end of today");
+  const legend = forecast.getByRole("list", { name: "Lines" });
+  const savingsLine = legend.getByRole("button", { name: "E2E Home Savings" });
+  await expect(savingsLine).toHaveAttribute("aria-pressed", "true");
+  await expect(legend.getByRole("button", { name: "Total" })).toHaveAttribute("aria-pressed", "true");
+  await expect(forecast.locator("path.chart-total")).toHaveCount(1);
+  await day.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(day).toHaveAttribute("aria-valuetext", new RegExp(`^${shown(now)}: `));
+  await expect(day).toHaveAttribute("aria-valuetext", /E2E Home Spend \$2,000\.00.*E2E Home Savings \$500\.00.*Total \$[\d,]+\.\d\d$/);
+  await savingsLine.click();
+  await expect(savingsLine).toHaveAttribute("aria-pressed", "false");
+  await expect(day).not.toHaveAttribute("aria-valuetext", /E2E Home Savings/);
+  await expect(day).toHaveAttribute("aria-valuetext", /E2E Home Spend \$2,000\.00/);
+  await savingsLine.click();
+  await expect(day).toHaveAttribute("aria-valuetext", /E2E Home Savings \$500\.00/);
 });

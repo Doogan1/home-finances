@@ -140,6 +140,19 @@ test("Home shows each account's forecast, what needs attention and the next 7 da
   await ranges.getByRole("button", { name: "6 months" }).click();
   await expect(caption).toContainText(`${shown(now)} to ${shown(plusDays(now, 181))}`);
 
+  // Two fingers pinch to zoom: spreading from a fifth of the width to three fifths shows a third as many days, about the middle.
+  const touch = await page.context().newCDPSession(page);
+  await touch.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  const box = await day.boundingBox();
+  if (!box) throw new Error("the chart has no box");
+  const fingers = (left: number, right: number) => [left, right].map((at, id) => ({ x: box.x + box.width * at, y: box.y + box.height / 2, id }));
+  await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: fingers(0.4, 0.6) });
+  await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: fingers(0.2, 0.8) });
+  await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await expect(caption).toContainText(`${shown(plusDays(now, 61))} to ${shown(plusDays(now, 121))}`);
+  await touch.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  await touch.detach();
+
   // Every account on one chart, with a total and a legend that hides and shows lines.
   await forecast.getByRole("navigation", { name: "Accounts in the forecast" }).getByRole("link", { name: "All accounts" }).click();
   await expect(page).toHaveURL(/account=all$/);

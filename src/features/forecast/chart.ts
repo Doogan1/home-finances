@@ -109,3 +109,69 @@ export function chartGeometry(days: readonly ChartDay[], cushion: Cents | null, 
     high,
   };
 }
+
+/** One line of several on a shared scale: a balance for each day, or null where nothing is known. */
+export type ChartLine = { key: string; values: readonly (Cents | null)[] };
+export type LinesGeometry = {
+  width: number;
+  height: number;
+  /** A step path per line, in the order given; a gap wherever a day has no value. */
+  paths: { key: string; d: string }[];
+  zeroY: number;
+  months: { x: number; date: IsoDate }[];
+  ticks: { y: number; cents: Cents }[];
+  /** The middle of each day, and where each line sits on it (null where it has no value). */
+  points: { x: number; ys: (number | null)[] }[];
+  /** Where the first day flagged as forecast begins; null when there is no past or no forecast. */
+  todayX: number | null;
+};
+
+/**
+ * Several accounts on one chart. The vertical range covers every line given
+ * and zero; a hidden line is simply not passed, so the scale fits what is shown.
+ */
+export function linesGeometry(
+  dates: readonly IsoDate[],
+  lines: readonly ChartLine[],
+  firstForecast: number,
+  size: ChartSize = CHART_SIZE,
+): LinesGeometry {
+  if (dates.length === 0) throw new RangeError("A chart needs at least one day");
+  const values = [0n, ...lines.flatMap((line) => line.values.filter((v): v is Cents => v !== null))];
+  const low = values.reduce((a, b) => (b < a ? b : a));
+  const top = values.reduce((a, b) => (b > a ? b : a));
+  const high = top === low ? low + 100n : top;
+
+  const step = (size.width - 2 * size.padding) / dates.length;
+  const plot = size.height - 2 * size.padding;
+  const x = (index: number) => round(size.padding + index * step);
+  const y = (cents: Cents) => round(size.padding + (Number(high - cents) / Number(high - low)) * plot);
+
+  const paths = lines.map((line) => {
+    const parts: string[] = [];
+    let drawing = false;
+    line.values.forEach((value, i) => {
+      if (value === null) {
+        drawing = false;
+        return;
+      }
+      parts.push(drawing ? `V${y(value)} H${x(i + 1)}` : `M${x(i)} ${y(value)} H${x(i + 1)}`);
+      drawing = true;
+    });
+    return { key: line.key, d: parts.join(" ") };
+  });
+
+  return {
+    width: size.width,
+    height: size.height,
+    paths,
+    zeroY: y(0n),
+    months: dates.flatMap((date, i) => (date.endsWith("-01") ? [{ x: x(i), date }] : [])),
+    ticks: scaleTicks(low, high).map((cents) => ({ y: y(cents), cents })),
+    points: dates.map((_, i) => ({
+      x: round(size.padding + (i + 0.5) * step),
+      ys: lines.map((line) => (line.values[i] === null ? null : y(line.values[i] as Cents))),
+    })),
+    todayX: firstForecast <= 0 || firstForecast >= dates.length ? null : x(firstForecast),
+  };
+}

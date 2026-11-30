@@ -19,6 +19,13 @@
   --warn-soft: #fbefd3;
   --danger: #a32d2d;
   --danger-soft: #fae3df;
+  /* Account lines on the all-accounts chart: distinct in hue and lightness, 3:1 or better on the surface. */
+  --series-1: #2a6fb0;
+  --series-2: #c2571a;
+  --series-3: #1f7a5c;
+  --series-4: #9a3fa5;
+  --series-5: #b0344a;
+  --series-6: #6b6f1e;
   --backdrop: rgb(35 48 43 / 40%);
   --shadow: 0 1px 2px rgb(35 48 43 / 5%);
 
@@ -65,6 +72,12 @@
     --warn-soft: #3a2e14;
     --danger: #f09f97;
     --danger-soft: #45211f;
+    --series-1: #7fb3ea;
+    --series-2: #f0a868;
+    --series-3: #7fcba8;
+    --series-4: #d49be0;
+    --series-5: #f28b9c;
+    --series-6: #c9cc74;
     --backdrop: rgb(0 0 0 / 60%);
     --shadow: none;
   }
@@ -984,6 +997,111 @@ p.notice-warn {
   overflow: hidden;
   font-size: var(--t-xs);
   visibility: hidden;
+}
+
+/* Above the plot: how far ahead, and zoom and move. */
+.chart-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s4);
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--s2);
+}
+
+.chart-controls .pills {
+  margin: 0;
+}
+
+.chart-controls .pill[aria-pressed="true"] {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.chart-zoom {
+  display: flex;
+  gap: var(--s1);
+}
+
+.chart-zoom button {
+  min-width: var(--tap);
+  min-height: var(--tap);
+  padding: 0;
+  font-size: var(--t-lg);
+  line-height: 1;
+}
+
+/* One colour per account in the all-accounts chart; lines past the sixth are dashed. */
+.chart-s1 { --series: var(--series-1); }
+.chart-s2 { --series: var(--series-2); }
+.chart-s3 { --series: var(--series-3); }
+.chart-s4 { --series: var(--series-4); }
+.chart-s5 { --series: var(--series-5); }
+.chart-s6 { --series: var(--series-6); }
+.chart-total { --series: var(--text); }
+
+.chart-line[class*="chart-s"],
+.chart-line.chart-total {
+  stroke: var(--series);
+}
+
+.chart-line.chart-total {
+  stroke-width: 3;
+}
+
+.chart-line.chart-dashed {
+  stroke-dasharray: 6 3;
+}
+
+.chart-dot[class*="chart-s"],
+.chart-dot.chart-total {
+  background: var(--series);
+}
+
+.chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s2);
+  margin: var(--s2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chart-legend button {
+  display: inline-flex;
+  gap: var(--s2);
+  align-items: center;
+  min-height: 2.25rem;
+  padding: 0 var(--s3);
+  font-size: var(--t-sm);
+  font-weight: 500;
+}
+
+.chart-legend button[aria-pressed="false"] {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.chart-legend button[aria-pressed="false"] .chart-swatch {
+  opacity: 0.3;
+}
+
+.chart-swatch {
+  width: 1rem;
+  height: 0.25rem;
+  border-radius: 2px;
+  background: var(--series);
+}
+
+.chart-swatch.chart-dashed {
+  background: repeating-linear-gradient(90deg, var(--series) 0 0.3rem, transparent 0.3rem 0.5rem);
+}
+
+.chart-readout-name {
+  font-weight: 400;
+  color: var(--muted);
 }
 
 .chart-plot {

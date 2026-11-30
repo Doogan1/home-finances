@@ -59,6 +59,7 @@ export async function attachBankAccount(
         plaidItemId: true,
         externalAccountId: true,
         attachedAt: true,
+        transactionsPrivate: true,
         plaidItem: { select: { environment: true, status: true } },
       },
     });
@@ -95,6 +96,8 @@ export async function attachBankAccount(
         plaidItemId: bank.plaidItemId,
         externalAccountId: bank.externalAccountId,
         attachedAt: now,
+        // A bank account kept private stays private under its new name.
+        transactionsPrivate: bank.transactionsPrivate,
         mask: bank.mask,
         officialName: bank.officialName,
         subtype: bank.subtype,

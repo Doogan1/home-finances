@@ -296,3 +296,27 @@ test.describe("the OAuth return page", () => {
     await expect(page.locator("main").getByRole("alert")).toHaveText("That connection attempt expired. Start again.");
   });
 });
+
+test("a bank account's transactions can be kept private, leaving its balance, and shown again", async ({ page }) => {
+  await signInViaApi(page);
+  await page.goto("/connections");
+  const main = card(page, "First Platypus Bank (E2E)");
+
+  await main.getByRole("button", { name: "Keep transactions for E2E Savings ••••1111 private" }).click();
+  await expect(main.getByText(/its balance still comes from the bank and still counts in the forecast/i)).toBeVisible();
+  await expect(main.getByText("No transactions are saved for it yet.")).toBeVisible();
+  await main.getByRole("button", { name: "Yes, keep private" }).click();
+
+  await expect(main.getByText("Private: balance only")).toBeVisible();
+  await expect(main.getByRole("button", { name: "Show transactions for E2E Savings ••••1111" })).toBeVisible();
+
+  await page.goto("/accounts");
+  await expect(page.getByText("$1,234.50").first()).toBeVisible();
+
+  await page.goto("/connections");
+  await main.getByRole("button", { name: "Show transactions for E2E Savings ••••1111" }).click();
+  await expect(main.getByText(/The next sync downloads its past transactions/)).toBeVisible();
+  await main.getByRole("button", { name: "Yes, show them" }).click();
+  await expect(main.getByText("Private: balance only")).toHaveCount(0);
+  await expect(main.getByRole("button", { name: "Keep transactions for E2E Savings ••••1111 private" })).toBeVisible();
+});

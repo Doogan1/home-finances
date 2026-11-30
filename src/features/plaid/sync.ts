@@ -359,11 +359,14 @@ async function applyBatch(
   const { itemId, householdId, staged, now } = input;
 
   // Accounts: the ones we know, plus any Plaid described for the first time.
-  const known = new Map(
-    (await tx.account.findMany({ where: { plaidItemId: itemId }, select: { id: true, externalAccountId: true } })).map(
-      (a) => [a.externalAccountId, a.id] as const,
-    ),
-  );
+  const existing = await tx.account.findMany({
+    where: { plaidItemId: itemId },
+    select: { id: true, externalAccountId: true, transactionsPrivate: true },
+  });
+  const known = new Map(existing.map((a) => [a.externalAccountId, a.id] as const));
+  // Read after the commit's guard has locked the Item, which is the lock that
+  // turning privacy on or off takes too: a switch made before this commit is seen.
+  const privateAccounts = new Set(existing.filter((a) => a.transactionsPrivate).map((a) => a.id));
   for (const described of staged.accounts.values()) {
     if (known.has(described.externalAccountId)) continue;
     const created = await tx.account.create({
@@ -392,11 +395,18 @@ async function applyBatch(
   }
 
   // Added and modified are the same operation: idempotent upserts, so applying
-  // a batch twice changes nothing the second time.
+  // a batch twice changes nothing the second time. A private account's
+  // transactions are dropped here and never saved.
   const changes = [...staged.added.values(), ...staged.modified.values()];
   for (const t of changes) {
     const accountId = known.get(t.externalAccountId);
     if (!accountId) throw new SyncAbort("unknown_account");
+    if (privateAccounts.has(accountId)) {
+      // Left out of the batch too, so the summary and run count only what was saved.
+      staged.added.delete(t.providerTransactionId);
+      staged.modified.delete(t.providerTransactionId);
+      continue;
+    }
     const fields = {
       accountId,
       amount: new Prisma.Decimal(t.amount),

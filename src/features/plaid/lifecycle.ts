@@ -188,6 +188,7 @@ export async function deleteConnectionHistory(
           plaidItemId: null,
           externalAccountId: null,
           attachedAt: null,
+          transactionsPrivate: false,
           mask: null,
           officialName: null,
           active: true,

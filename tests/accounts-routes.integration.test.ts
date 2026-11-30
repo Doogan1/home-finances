@@ -42,6 +42,7 @@ const { POST: archiveAccount } = await import("@/app/api/accounts/[id]/archive/r
 const { POST: recordBalances } = await import("@/app/api/balances/route");
 const { POST: setTimeZone } = await import("@/app/api/household/time-zone/route");
 const { POST: attachAccount } = await import("@/app/api/accounts/[id]/attach/route");
+const { POST: setPrivacy } = await import("@/app/api/accounts/[id]/privacy/route");
 
 const { ownerUrl, appUrl } = inject("testDatabase");
 let owner: PrismaClient;
@@ -170,6 +171,7 @@ describe("hand-entered account routes", () => {
           post({ plaidAccountId: "00000000-0000-4000-8000-000000000000" }, "https://evil.example"),
           withId("00000000-0000-4000-8000-000000000000"),
         ),
+      () => setPrivacy(post({ private: true }, "https://evil.example"), withId("00000000-0000-4000-8000-000000000000")),
     ];
     await signIn("a@example.test");
     for (const call of calls) expect((await call()).status).toBe(403);
@@ -180,7 +182,40 @@ describe("hand-entered account routes", () => {
     expect(
       (await attachAccount(post({ plaidAccountId: "00000000-0000-4000-8000-000000000000" }), withId("00000000-0000-4000-8000-000000000000"))).status,
     ).toBe(401);
+    expect((await setPrivacy(post({ private: true }), withId("00000000-0000-4000-8000-000000000000"))).status).toBe(401);
     expect(await owner.account.count()).toBe(0);
+  });
+});
+
+describe("POST /api/accounts/[id]/privacy", () => {
+  it("keeps a bank account's transactions private and back, refusing bad bodies, hand-entered accounts and other households", async () => {
+    const a = await signIn("a@example.test");
+    const { id: spend } = (await (await createAccount(post({ name: "Test Spend", kind: "checking" }))).json()) as { id: string };
+    const item = await seedConnection(owner, a.householdId);
+    const checking = await owner.account.findFirstOrThrow({ where: { plaidItemId: item.id } });
+    await owner.transaction.create({
+      data: { accountId: checking.id, plaidItemId: item.id, providerTransactionId: "txn_synthetic_1", amount: "1", currency: "USD", date: new Date("2026-11-01T00:00:00Z"), description: "Synthetic" },
+    });
+
+    for (const body of [{}, { private: "yes" }, { private: true, householdId: a.householdId }, "not json"]) {
+      expect((await setPrivacy(post(body), withId(checking.id))).status, JSON.stringify(body)).toBe(400);
+    }
+    const manual = await setPrivacy(post({ private: true }), withId(spend));
+    expect([manual.status, (await json(manual)).error]).toEqual([409, "not_plaid"]);
+
+    const on = await setPrivacy(post({ private: true }), withId(checking.id));
+    expect(on.status).toBe(200);
+    expect(await json(on)).toEqual({ ok: true, transactionsPrivate: true, deletedTransactions: 1, deletedPayments: 0 });
+    expect(await owner.transaction.count()).toBe(0);
+
+    const off = await setPrivacy(post({ private: false }), withId(checking.id));
+    expect(await json(off)).toEqual({ ok: true, transactionsPrivate: false, deletedTransactions: 0, deletedPayments: 0 });
+
+    await signIn("b@example.test");
+    const foreign = await setPrivacy(post({ private: true }), withId(checking.id));
+    expect([foreign.status, (await json(foreign)).error]).toEqual([404, "account_not_found"]);
+    expect((await setPrivacy(post({ private: true }), withId("not-a-uuid"))).status).toBe(404);
+    expect((await owner.account.findUniqueOrThrow({ where: { id: checking.id } })).transactionsPrivate).toBe(false);
   });
 });
 

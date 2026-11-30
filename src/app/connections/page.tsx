@@ -4,8 +4,10 @@ import { Suspense } from "react";
 import { AttachAccount } from "@/components/attach-account";
 import { ConnectionActions } from "@/components/connection-actions";
 import { PlaidLinkButton } from "@/components/plaid-link";
+import { PrivateTransactions } from "@/components/private-transactions";
 import { listAttachCandidates } from "@/features/accounts/attach";
 import { attachTargets } from "@/features/accounts/linking";
+import { countSavedTransactions } from "@/features/accounts/privacy";
 import { getPlaidEnvironment, isPlaidConfigured } from "@/features/plaid/environment";
 import { describeConnection, formatTimestamp, maskAccount } from "@/features/plaid/format";
 import { listConnections } from "@/features/plaid/queries";
@@ -29,9 +31,10 @@ async function Connections() {
   const { householdId } = await requireHouseholdOrRedirect();
   const environment = getPlaidEnvironment();
   const db = getDb();
-  const [connections, candidates] = await Promise.all([
+  const [connections, candidates, saved] = await Promise.all([
     listConnections(db, householdId, environment),
     listAttachCandidates(db, householdId),
+    countSavedTransactions(db, householdId, { environment }),
   ]);
   const plaidConfigured = isPlaidConfigured();
 
@@ -85,10 +88,24 @@ async function Connections() {
                   <>
                     <ul>
                       {connection.accounts.map((account) => {
+                        const label = `${account.name} ${maskAccount(account.mask)}`;
+                        // A disconnected bank syncs nothing, so there is nothing to keep private.
+                        const privacy = disconnected ? (
+                          account.transactionsPrivate && <span className="chip chip-muted">Private: balance only</span>
+                        ) : (
+                          <>
+                            {account.transactionsPrivate && <span className="chip chip-muted">Private: balance only</span>}
+                            <PrivateTransactions
+                              account={{ id: account.id, label }}
+                              isPrivate={account.transactionsPrivate}
+                              saved={saved.get(account.id) ?? { transactions: 0, payments: 0 }}
+                            />
+                          </>
+                        );
                         if (account.attachedAt !== null) {
                           return (
                             <li key={account.id}>
-                              {maskAccount(account.mask)} attached to <strong>{account.name}</strong>
+                              {maskAccount(account.mask)} attached to <strong>{account.name}</strong> {privacy}
                             </li>
                           );
                         }
@@ -99,10 +116,11 @@ async function Connections() {
                             {account.name}{" "}
                             <span className="muted">
                               {maskAccount(account.mask)} · {account.subtype ?? account.type}
-                            </span>
+                            </span>{" "}
+                            {privacy}
                             {targets.length > 0 && (
                               <AttachAccount
-                                bankAccount={{ id: account.id, label: `${account.name} ${maskAccount(account.mask)}` }}
+                                bankAccount={{ id: account.id, label }}
                                 institutionName={institutionName}
                                 targets={targets.map(({ id, name }) => ({ id, name }))}
                               />

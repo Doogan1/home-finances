@@ -153,6 +153,26 @@ links posted transactions to bills and income:
 The rules are in `src/features/payments/match.ts` and are covered by
 `tests/payments-match.test.ts`.
 
+## Private accounts (balance only)
+
+On the Connections page, any account from a connected bank can be set to **Keep
+transactions private** (`Account.transactionsPrivate`, `src/features/accounts/privacy.ts`).
+The household shares one sign-in, so private means nobody sees them in the app.
+
+- Plaid still sends the transactions, but sync drops added or changed ones for a private
+  account inside the commit, so they never reach the database or backups. The summary
+  and the sync run count only what was saved.
+- The balance still comes from `/accounts/get`, so the account still has a balance, a
+  past chart (from saved balances only) and a place in the forecast. Bills paid from it
+  can't be matched to their payments.
+- Turning it on deletes the transactions already saved for the account, with their
+  matched payments and **No** answers. The page says how many before it does.
+- Turning it off resets the connection's cursor (as in the recovery step above), so the
+  next sync reads the whole history again and brings them back. It also bumps the cursor
+  version, so a sync already in progress fails with `cursor_conflict` instead of saving.
+- Both switches lock the connection row, which is the lock a sync's commit takes before
+  it reads the setting, so a sync never saves a private account's transactions.
+
 ## Limits and not covered
 
 - One sync applies at most 20,000 updates in a single commit. Larger histories

@@ -60,3 +60,7 @@ export type TimeZoneInput = z.infer<typeof timeZoneInput>;
 /** Attach: the bank account to attach to the hand-entered account in the URL. */
 export const attachAccountInput = z.strictObject({ plaidAccountId: z.uuid() });
 export type AttachAccountInput = z.infer<typeof attachAccountInput>;
+
+/** Keep a bank account's transactions private (true) or show them again (false). */
+export const privacyInput = z.strictObject({ private: z.boolean() });
+export type PrivacyInput = z.infer<typeof privacyInput>;

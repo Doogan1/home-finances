@@ -236,6 +236,10 @@ model Account {
   // two Plaid fields carry the bank account's key. Cleared with them when the
   // connection's saved history is deleted. A check requires the Plaid link.
   attachedAt        DateTime?
+  // Balance only: sync drops this account's transactions instead of saving
+  // them, and turning it on deletes those already saved. Shared sign-in, so it
+  // hides them from everyone. A check requires the Plaid link.
+  transactionsPrivate Boolean @default(false)
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 

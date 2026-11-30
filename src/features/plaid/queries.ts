@@ -18,7 +18,16 @@ export function listConnections(db: PrismaClient, householdId: string, environme
     // merely kept as history, and offer to attach the ones not yet attached.
     include: {
       accounts: {
-        select: { id: true, name: true, mask: true, type: true, subtype: true, active: true, attachedAt: true },
+        select: {
+          id: true,
+          name: true,
+          mask: true,
+          type: true,
+          subtype: true,
+          active: true,
+          attachedAt: true,
+          transactionsPrivate: true,
+        },
         orderBy: { name: "asc" },
       },
     },

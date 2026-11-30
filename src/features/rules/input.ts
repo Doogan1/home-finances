@@ -112,6 +112,8 @@ export const updateRuleInput = z
     paysAccountId: z.uuid().nullable().optional(),
     // Fixed: the forecast uses the amount typed. Varies: what recent payments typically were.
     estimateMode: z.enum(["FIXED", "VARIES"]).optional(),
+    // For a bill that pays a card: which figure of a posted statement it pays.
+    statementAmount: z.enum(["BALANCE", "MINIMUM"]).optional(),
   })
   .refine((input) => Object.keys(input).length > 0, "Nothing to change");
 export type UpdateRuleInput = z.infer<typeof updateRuleInput>;

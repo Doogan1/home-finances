@@ -11,12 +11,15 @@ import { ArchiveRuleButton } from "@/components/rules/archive-rule-button";
 import { ChangeFromForm } from "@/components/rules/change-from-form";
 import { EditVersionForm } from "@/components/rules/edit-version-form";
 import { EstimateModeForm } from "@/components/rules/estimate-mode-form";
+import { StatementAmountForm } from "@/components/rules/statement-amount-form";
 import { RuleDetailsForm } from "@/components/rules/rule-details-form";
 import { StopForm } from "@/components/rules/stop-form";
 import { differs } from "@/features/payments/differ";
 import { paymentHistory, type HistoryRow } from "@/features/payments/history";
 import { TYPICAL_NEEDS, paymentTotals, usableTypical, type Typical } from "@/features/payments/layer";
-import { listPayments, toLayerPayment } from "@/features/payments/queries";
+import { listCardStatements, listPayments, toLayerPayment } from "@/features/payments/queries";
+import { statementAmounts, type CardStatementInput } from "@/features/payments/statements";
+import type { RuleStatement } from "@/features/forecast/occurrences";
 import { getPlaidEnvironment } from "@/features/plaid/environment";
 import { formatMoney } from "@/features/plaid/format";
 import type { AccountChoice } from "@/features/rules/form-drafts";
@@ -62,12 +65,15 @@ async function Rule({ params }: { params: Params }) {
     listPayments(db, householdId, { environment: getPlaidEnvironment() }, id),
   ]);
   if (!rule) notFound();
+  const card = rule.kind === "BILL" ? rule.paysAccount : null;
+  const cardStatements = card ? ((await listCardStatements(db, householdId, { environment: getPlaidEnvironment() }, card.id)).get(card.id) ?? []) : [];
+  const filled = statementAmounts(rule.versions, cardStatements, rule.statementAmount);
 
   const today = household.timeZone ? todayIn(household.timeZone) : null;
   const nameOf: NameOf = (accountId) => accounts.get(accountId)?.name ?? "Unknown account";
   const latest = latestVersion(rule.versions);
   const state = today ? ruleState(rule, today) : null;
-  const forecastRule = { id: rule.id, name: rule.name, kind: rule.kind, versions: rule.versions };
+  const forecastRule = { id: rule.id, name: rule.name, kind: rule.kind, versions: rule.versions, ...(filled.length > 0 ? { statements: filled } : {}) };
   const layer = payments.map(toLayerPayment);
   const typical = usableTypical(forecastRule, layer);
   const inForecast = rule.estimateMode === "VARIES" && typical ? typical : null;
@@ -115,6 +121,15 @@ async function Rule({ params }: { params: Params }) {
           payments={paymentTotals(forecastRule, layer).length}
         />
       )}
+      {card && (
+        <CardStatement
+          ruleId={rule.id}
+          archived={rule.archivedAt !== null}
+          cardName={card.name}
+          choice={rule.statementAmount}
+          latest={cardStatements.at(-1) ?? null}
+        />
+      )}
       {today && !rule.archivedAt && (
         <NextOccurrences
           ruleId={rule.id}
@@ -123,6 +138,7 @@ async function Rule({ params }: { params: Params }) {
           overrides={overrides}
           nameOf={nameOf}
           typical={inForecast}
+          statements={new Map(filled.map((s) => [s.scheduledOn, s]))}
           paid={new Set(payments.flatMap((p) => (p.scheduledOn ? [p.scheduledOn] : [])))}
         />
       )}
@@ -240,6 +256,41 @@ function Estimate({
   );
 }
 
+/** For a bill that pays a card: the card's latest posted statement, and which of its figures the bill pays. */
+function CardStatement({
+  ruleId,
+  archived,
+  cardName,
+  choice,
+  latest,
+}: {
+  ruleId: string;
+  archived: boolean;
+  cardName: string;
+  choice: "BALANCE" | "MINIMUM";
+  latest: CardStatementInput | null;
+}) {
+  const pays = choice === "BALANCE" ? "the statement balance" : "the minimum payment";
+  return (
+    <section aria-labelledby="statement-heading">
+      <h2 id="statement-heading">Card statement</h2>
+      {latest ? (
+        <p>
+          {cardName}&apos;s statement of {formatIsoDate(latest.statementDate)}: balance {formatMoney(latest.balance, "USD")}
+          {latest.minimum !== null && <>, minimum {formatMoney(latest.minimum, "USD")}</>}
+          {latest.dueDate !== null && <>, due {formatIsoDate(latest.dueDate)}</>}. The first payment after it uses {pays}.
+        </p>
+      ) : (
+        <p className="muted">
+          No statement for {cardName} yet, so payments use the estimate. Statements come from the bank once card statements
+          are turned on for its connection (<Link href="/connections">Connections</Link>).
+        </p>
+      )}
+      {!archived && <StatementAmountForm ruleId={ruleId} choice={choice} />}
+    </section>
+  );
+}
+
 const HISTORY_DAYS = 365;
 const HISTORY_SHOWN = 30;
 
@@ -311,6 +362,7 @@ function NextOccurrences({
   overrides,
   nameOf,
   typical,
+  statements,
   paid,
 }: {
   ruleId: string;
@@ -320,6 +372,8 @@ function NextOccurrences({
   nameOf: NameOf;
   /** Set for a rule that varies: the amount coming dates use unless one is confirmed. */
   typical: Typical | null;
+  /** Dates a posted card statement fills in. */
+  statements: ReadonlyMap<IsoDate, RuleStatement>;
   /** Due dates the bank already shows paid. */
   paid: ReadonlySet<IsoDate>;
 }) {
@@ -350,7 +404,8 @@ function NextOccurrences({
           <tbody>
             {upcoming.map(({ date, version }) => {
               const edit = edits.get(date);
-              const amount = edit?.confirmedAmount ?? (typical ? fromCents(typical.cents) : version.amount);
+              const statement = edit?.confirmedAmount ? undefined : statements.get(date);
+              const amount = edit?.confirmedAmount ?? statement?.amount ?? (typical ? fromCents(typical.cents) : version.amount);
               const shares = splitAmount(toCents(amount), version.allocations)
                 .map((share) => `${nameOf(share.accountId)} ${formatMoney(fromCents(share.cents), "USD")}`)
                 .join(" · ");
@@ -360,7 +415,10 @@ function NextOccurrences({
                     <Link href={occurrenceHref(ruleId, date, `/bills/${ruleId}`)}>{formatIsoDate(date)}</Link>
                     {edit?.movedTo && <span className="muted"> (moved to {formatIsoDate(edit.movedTo)})</span>}
                   </td>
-                  <td className="num c-amt">{formatMoney(amount, "USD")}</td>
+                  <td className="num c-amt">
+                    {formatMoney(amount, "USD")}
+                    {statement && <span className="muted"> (statement of {formatIsoDate(statement.statementDate)})</span>}
+                  </td>
                   <td className="c-sub">{shares}</td>
                   <td className="c-side">{paid.has(date) ? "Paid (see Past)" : STATUS_LABELS[edit?.status ?? "PLANNED"]}</td>
                   <td className="c-note">{edit?.note ?? ""}</td>

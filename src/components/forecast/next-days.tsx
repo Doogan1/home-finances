@@ -3,7 +3,7 @@ import { UPCOMING_DAYS, type UpcomingItem } from "@/features/forecast/attention"
 import { formatIsoDate } from "@/features/rules/summary";
 import { signedMoney } from "./money";
 import { occurrenceHref } from "./occurrence-link";
-import { StatusChip } from "./status";
+import { StatusChip, amountTitle } from "./status";
 
 export function NextDays({ items }: { items: UpcomingItem[] }) {
   if (items.length === 0) return <p className="muted">Nothing in the next {UPCOMING_DAYS} days.</p>;
@@ -28,7 +28,7 @@ export function NextDays({ items }: { items: UpcomingItem[] }) {
             <td className="c-sub2">{shares.map((s) => `${s.account.name} ${signedMoney(s.cents)}`).join(" · ")}</td>
             <td
               className={["num c-amt", o.estimate && "estimate", o.kind === "INCOME" && "money-in"].filter(Boolean).join(" ")}
-              title={o.estimate ? "Estimate" : undefined}
+              title={amountTitle(o)}
             >
               {signedMoney(o.kind === "INCOME" ? o.amount : -o.amount)}
             </td>

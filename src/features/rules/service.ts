@@ -134,6 +134,7 @@ export async function updateRule(db: PrismaClient, householdId: string, ruleId: 
         notes: input.notes,
         paysAccountId: input.paysAccountId,
         estimateMode: input.estimateMode,
+        statementAmount: input.statementAmount,
       },
     });
   });

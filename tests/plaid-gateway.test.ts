@@ -9,6 +9,9 @@ import {
   SECRET_IN_SDK_ERRORS,
   account,
   accountsGetResponse,
+  creditCard,
+  creditLiability,
+  liabilitiesResponse,
   asPlaidApi,
   createFakePlaidApi,
   networkError,
@@ -165,6 +168,10 @@ describe("error mapping", () => {
     ["server error", sdkError(500, { error_type: "API_ERROR", error_code: "INTERNAL_SERVER_ERROR" }), "unavailable", "INTERNAL_SERVER_ERROR"],
     ["bad credentials", sdkError(400, { error_type: "INVALID_INPUT", error_code: "INVALID_API_KEYS" }), "misconfigured", "INVALID_API_KEYS"],
     ["item already removed", sdkError(400, { error_type: "ITEM_ERROR", error_code: "ITEM_NOT_FOUND" }), "item_gone", "ITEM_NOT_FOUND"],
+    ["consent missing (DTM)", sdkError(400, { error_type: "INVALID_INPUT", error_code: "ADDITIONAL_CONSENT_REQUIRED" }), "consent_required", "ADDITIONAL_CONSENT_REQUIRED"],
+    ["consent missing (OAuth)", sdkError(400, { error_type: "ITEM_ERROR", error_code: "ACCESS_NOT_GRANTED" }), "consent_required", "ACCESS_NOT_GRANTED"],
+    ["no card", sdkError(400, { error_type: "ITEM_ERROR", error_code: "NO_LIABILITY_ACCOUNTS" }), "no_liabilities", "NO_LIABILITY_ACCOUNTS"],
+    ["bank does not offer it", sdkError(400, { error_type: "ITEM_ERROR", error_code: "PRODUCTS_NOT_SUPPORTED" }), "no_liabilities", "PRODUCTS_NOT_SUPPORTED"],
     ["access token no longer valid", sdkError(400, { error_type: "INVALID_INPUT", error_code: "INVALID_ACCESS_TOKEN" }), "item_gone", "INVALID_ACCESS_TOKEN"],
     ["client timeout", networkError("ECONNABORTED"), "timeout", null],
     ["connection reset", networkError("ECONNRESET"), "timeout", null],
@@ -216,5 +223,53 @@ describe("removeItem", () => {
     await gateway.removeItem(ACCESS_TOKEN);
 
     expect(api.itemRemove).toHaveBeenCalledWith({ access_token: ACCESS_TOKEN });
+  });
+});
+
+describe("card statements (Liabilities)", () => {
+  it("asks the bank to allow Liabilities only in update mode, and only when asked", async () => {
+    const { api, gateway } = gatewayWith();
+
+    await gateway.createLinkToken({ clientUserId: "h", historyDays: 90, accessToken: ACCESS_TOKEN, consentProducts: ["liabilities"] });
+    await gateway.createLinkToken({ clientUserId: "h", historyDays: 90, accessToken: ACCESS_TOKEN });
+    await gateway.createLinkToken({ clientUserId: "h", historyDays: 90, consentProducts: ["liabilities"] });
+
+    const requests = api.linkTokenCreate.mock.calls.map((c) => c[0] as Record<string, unknown>);
+    expect(requests[0]).toMatchObject({ access_token: ACCESS_TOKEN, additional_consented_products: ["liabilities"] });
+    expect(requests[0]).not.toHaveProperty("products");
+    expect(requests[1]).not.toHaveProperty("additional_consented_products");
+    // A brand-new connection still asks for Transactions only.
+    expect(requests[2]).not.toHaveProperty("additional_consented_products");
+    expect(requests[2]).toMatchObject({ products: ["transactions"] });
+  });
+
+  it("reduces each card to its statement, as exact decimals, with the account's currency", async () => {
+    const api = createFakePlaidApi();
+    api.liabilitiesGet.mockResolvedValueOnce({
+      data: liabilitiesResponse(
+        [
+          creditLiability({ last_statement_balance: 0.1 + 0.2, minimum_payment_amount: null }),
+          creditLiability({ account_id: "acct_other", last_statement_balance: null, last_statement_issue_date: null, next_payment_due_date: null }),
+          creditLiability({ account_id: null }),
+        ],
+        [creditCard(), { ...creditCard("acct_other"), balances: { ...creditCard().balances, iso_currency_code: null, unofficial_currency_code: null } }],
+      ),
+    });
+
+    const result = await gatewayWith(api).gateway.getLiabilities(ACCESS_TOKEN);
+
+    expect(api.liabilitiesGet).toHaveBeenCalledWith({ access_token: ACCESS_TOKEN });
+    expect(result.requestId).toBe("req_liabilities_1");
+    expect(result.cards).toEqual([
+      { externalAccountId: "acct_card", currency: "USD", statementBalance: "0.30000000000000004", statementDate: "2026-11-10", dueDate: "2026-12-05", minimumPayment: null },
+      { externalAccountId: "acct_other", currency: "XXX", statementBalance: null, statementDate: null, dueDate: null, minimumPayment: "35" },
+    ]);
+  });
+
+  it("answers no cards when Plaid reports no credit liabilities", async () => {
+    const api = createFakePlaidApi();
+    api.liabilitiesGet.mockResolvedValueOnce({ data: liabilitiesResponse(null) });
+
+    expect((await gatewayWith(api).gateway.getLiabilities(ACCESS_TOKEN)).cards).toEqual([]);
   });
 });

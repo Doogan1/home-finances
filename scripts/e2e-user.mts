@@ -15,6 +15,8 @@ import { createHouseholdWithOwner } from "./lib/users.mjs";
  *   tsx scripts/e2e-user.mts seed-bank <email>   -> synthetic connections with fake accounts
  *   tsx scripts/e2e-user.mts seed-payments <email> <today>   -> an attached account with payments to match;
  *                                                               prints {"accountId"} as JSON
+ *   tsx scripts/e2e-user.mts seed-statement <email> <today> -> a card with a bank attached and a posted
+ *                                                               statement; prints {"cardId","spendId"} as JSON
  *
  * The password is random per run and exists only in the test process.
  */
@@ -250,6 +252,54 @@ async function main() {
         });
       }
       console.log(JSON.stringify({ accountId: account.id }));
+    } else if (command === "seed-statement" && argument && EMAIL_PATTERN.test(argument) && extra && /^\d{4}-\d{2}-\d{2}$/.test(extra)) {
+      const user = await db.user.findUniqueOrThrow({
+        where: { email: argument },
+        include: { memberships: { include: { household: true } } },
+      });
+      const household = user.memberships.map((m) => m.household).find((h) => h.name.startsWith(HOUSEHOLD_PREFIX));
+      if (!household) throw new Error("Refusing to seed a household that is not an E2E household");
+
+      // A card with a bank attached whose statement posted five days ago (due in
+      // twenty), as if card statements were on; and a hand-entered checking
+      // account to pay it from. Every figure is made up.
+      const item = await db.plaidItem.create({
+        data: {
+          householdId: household.id,
+          environment: "SANDBOX",
+          plaidItemId: `item_e2e_statement_${randomBytes(4).toString("hex")}`,
+          accessTokenCiphertext: SENTINEL_CIPHERTEXT,
+          institutionName: "E2E Card Bank",
+          status: "ACTIVE",
+          statementsWanted: true,
+          statementsCheckedAt: new Date(),
+        },
+      });
+      const card = await db.account.create({
+        data: {
+          householdId: household.id,
+          plaidItemId: item.id,
+          externalAccountId: "acct_e2e_card",
+          attachedAt: new Date(),
+          name: "E2E Test Card",
+          mask: "3333",
+          type: "credit",
+          subtype: "credit card",
+          currency: "USD",
+          includeInForecast: false,
+        },
+      });
+      const spend = await db.account.create({
+        data: { householdId: household.id, name: "E2E Card Bills Checking", type: "depository", subtype: "checking", currency: "USD" },
+      });
+      const day = (offset: number) => new Date(Date.parse(`${extra}T00:00:00Z`) + offset * 86_400_000);
+      await db.balanceSnapshot.create({
+        data: { accountId: spend.id, observedAt: new Date(), asOfDate: day(0), current: "5000", currency: "USD", source: "MANUAL" },
+      });
+      await db.cardStatement.create({
+        data: { accountId: card.id, statementDate: day(-5), balance: "412.50", minimum: "35.00", dueDate: day(20), currency: "USD", observedAt: new Date() },
+      });
+      console.log(JSON.stringify({ cardId: card.id, spendId: spend.id }));
     } else if (command === "delete" && argument && EMAIL_PATTERN.test(argument)) {
       const user = await db.user.findUnique({
         where: { email: argument },
@@ -275,7 +325,7 @@ async function main() {
       await db.plaidItem.deleteMany({ where: { householdId: { in: householdIds } } });
       await db.household.deleteMany({ where: { id: { in: householdIds } } });
     } else {
-      throw new Error("Usage: e2e-user.mts create | reset-throttle | seed-bank | seed-payments | delete <e2e.xxxxxxxxxxxx@example.test>");
+      throw new Error("Usage: e2e-user.mts create | reset-throttle | seed-bank | seed-payments | seed-statement | delete <e2e.xxxxxxxxxxxx@example.test>");
     }
   } finally {
     await db.$disconnect();

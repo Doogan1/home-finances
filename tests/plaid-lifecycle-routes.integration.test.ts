@@ -10,7 +10,7 @@ import {
   createFakePlaidApi,
   networkError,
 } from "./helpers/fake-plaid";
-import { makeDeps, seedConnection } from "./helpers/plaid-fixtures";
+import { makeDeps, seedAttached, seedConnection } from "./helpers/plaid-fixtures";
 import { createTestClient, truncateAll } from "./helpers/test-db";
 
 // Same approach as plaid-routes.integration.test.ts: routes are called as plain
@@ -93,12 +93,14 @@ const routes = {
   reconnect: async () => (await import("@/app/api/plaid/connections/[id]/reconnect/route")).POST,
   disconnect: async () => (await import("@/app/api/plaid/connections/[id]/disconnect/route")).POST,
   deleteHistory: async () => (await import("@/app/api/plaid/connections/[id]/delete-history/route")).POST,
+  statements: async () => (await import("@/app/api/plaid/connections/[id]/statements/route")).POST,
+  statementsStop: async () => (await import("@/app/api/plaid/connections/[id]/statements/stop/route")).POST,
 };
 const withId = (id: string) => ({ params: Promise.resolve({ id }) });
 // Each route takes its own body; sending another route's body is (rightly) a 400.
-const bodyFor = (name: "reconnect" | "disconnect" | "deleteHistory") => (name === "deleteHistory" ? { confirm: "DELETE" } : {});
+const bodyFor = (name: keyof typeof routes) => (name === "deleteHistory" ? { confirm: "DELETE" } : {});
 
-describe.each(["reconnect", "disconnect", "deleteHistory"] as const)("POST …/connections/[id]/%s: guards", (name) => {
+describe.each(["reconnect", "disconnect", "deleteHistory", "statements", "statementsStop"] as const)("POST …/connections/[id]/%s: guards", (name) => {
   it("refuses an anonymous caller before any call to Plaid", async () => {
     const POST = await routes[name]();
 
@@ -331,5 +333,32 @@ describe("POST /api/plaid/oauth/resume", () => {
     await signIn();
 
     expect((await resume(post(body))).status).toBe(400);
+  });
+});
+
+describe("POST …/connections/[id]/statements", () => {
+  it("starts update mode asking for card statements, and stop turns them off", async () => {
+    const { householdId } = await signIn();
+    const item = await seedConnection(owner, householdId, { status: "ACTIVE" });
+    await seedAttached(owner, householdId, item.id, { externalAccountId: "acct_card", type: "credit", subtype: "credit card" });
+
+    const started = await (await routes.statements())(post({}), withId(item.id));
+    expect(started.status).toBe(200);
+    expect(await started.json()).toMatchObject({ linkToken: LINK_TOKEN });
+    expect(api.linkTokenCreate.mock.calls[0][0]).toMatchObject({ access_token: ACCESS_TOKEN, additional_consented_products: ["liabilities"] });
+
+    await owner.plaidItem.update({ where: { id: item.id }, data: { statementsWanted: true } });
+    const stopped = await (await routes.statementsStop())(post({}), withId(item.id));
+    expect(stopped.status).toBe(200);
+    expect((await owner.plaidItem.findUniqueOrThrow({ where: { id: item.id } })).statementsWanted).toBe(false);
+  });
+
+  it("answers 409 for a connection with no credit card", async () => {
+    const { householdId } = await signIn();
+    const item = await seedConnection(owner, householdId, { status: "ACTIVE" });
+
+    const response = await (await routes.statements())(post({}), withId(item.id));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: "no_card" });
   });
 });

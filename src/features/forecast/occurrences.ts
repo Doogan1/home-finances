@@ -12,6 +12,8 @@ import { toCents, type Cents } from "@/lib/cents";
  */
 
 export type OccurrenceStatus = "PLANNED" | "CONFIRMED" | "PAID" | "SKIPPED";
+/** A posted card statement's amount for one date of a card-payment bill (see payments/statements.ts). */
+export type RuleStatement = { scheduledOn: IsoDate; amount: string; statementDate: IsoDate };
 export type ForecastRule = {
   id: string;
   name: string;
@@ -23,6 +25,12 @@ export type ForecastRule = {
    * `from` (today), so the past keeps the amounts it had.
    */
   typical?: { amount: string; from: IsoDate };
+  /**
+   * For a bill that pays a card: the dates a posted statement fills in. A
+   * statement's amount stands in for the estimate (typical or version amount),
+   * never for an amount the person confirmed or a matched payment.
+   */
+  statements?: RuleStatement[];
 };
 export type ForecastOverride = {
   ruleId: string;
@@ -41,8 +49,10 @@ export type ComputedOccurrence = {
   /** Where it lands: `movedTo` when the person moved it, otherwise `scheduledOn`. */
   date: IsoDate;
   status: OccurrenceStatus;
-  /** No amount was confirmed, so the version's amount stands in. */
+  /** No amount was confirmed and no statement gave one, so an estimate stands in. */
   estimate: boolean;
+  /** Set when the amount came from the card statement of that date. */
+  statementDate?: IsoDate;
   amount: Cents;
   /** Unsigned, in the version's allocation order; they add up to `amount`. */
   shares: Share[];
@@ -58,7 +68,8 @@ function producedOn(rule: ForecastRule, date: IsoDate) {
 /** One scheduled date of a version, with the person's edit (if any) applied. */
 function computed(rule: ForecastRule, version: StoredVersion, scheduledOn: IsoDate, e: ForecastOverride | undefined): ComputedOccurrence {
   const confirmed = e?.confirmedAmount ?? null;
-  const planned = rule.typical && scheduledOn >= rule.typical.from ? rule.typical.amount : version.amount;
+  const statement = confirmed === null ? rule.statements?.find((s) => s.scheduledOn === scheduledOn) : undefined;
+  const planned = statement?.amount ?? (rule.typical && scheduledOn >= rule.typical.from ? rule.typical.amount : version.amount);
   const amount = toCents(confirmed ?? planned);
   return {
     ruleId: rule.id,
@@ -68,7 +79,8 @@ function computed(rule: ForecastRule, version: StoredVersion, scheduledOn: IsoDa
     scheduledOn,
     date: e?.movedTo ?? scheduledOn,
     status: e?.status ?? "PLANNED",
-    estimate: confirmed === null,
+    estimate: confirmed === null && !statement,
+    ...(statement ? { statementDate: statement.statementDate } : {}),
     amount,
     shares: splitAmount(amount, version.allocations),
   };

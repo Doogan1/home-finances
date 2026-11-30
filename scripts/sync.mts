@@ -1,6 +1,7 @@
 import { runMatchingQuietly } from "@/features/payments/service";
 import { getLinkDeps } from "@/features/plaid/deps";
 import { getPlaidEnvironment } from "@/features/plaid/environment";
+import { refreshStatementsQuietly } from "@/features/plaid/statements";
 import { syncItem } from "@/features/plaid/sync";
 import { PlaidFlowError, PlaidNotConfiguredError, type SyncSummary } from "@/features/plaid/types";
 import { getDb } from "@/lib/db";
@@ -71,6 +72,11 @@ async function main() {
         const summary = await syncItem(deps, household.id, target.id);
         console.log(`${label}: ${describe(summary)}`);
         if (summary.status === "FAILED") anyFailed = true;
+        else {
+          const statements = await refreshStatementsQuietly(deps, household.id, target.id);
+          if (statements.status === "saved") console.log(`${label}: card statements read (${statements.count})`);
+          if (statements.status === "failed") console.log(`${label}: card statements not read (${statements.errorCode})`);
+        }
       } catch (error) {
         anyFailed = true;
         const known = error instanceof PlaidFlowError ? MESSAGES[error.code] : undefined;

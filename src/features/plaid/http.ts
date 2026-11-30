@@ -31,6 +31,7 @@ const FLOW: Record<Exclude<PlaidFlowError["code"], "provider_error">, Mapped> = 
   reconnect_required: { status: 409, error: "reconnect_required", message: "The bank needs you to sign in again. Use Reconnect first." },
   not_disconnected: { status: 409, error: "not_disconnected", message: "Disconnect this bank first. Only a disconnected bank's saved history can be deleted." },
   persistence_failed: { status: 500, error: "persistence_failed", message: "The bank was reached but the connection could not be saved. Start again; nothing was kept." },
+  no_card: { status: 409, error: "no_card", message: "This connection has no credit card, so there are no statements to get." },
   token_unreadable: { status: 500, error: "token_unreadable", message: "The stored connection key can no longer be read. Reconnect this bank." },
 };
 
@@ -43,6 +44,8 @@ const PROVIDER: Record<PlaidErrorKind, Mapped> = {
   misconfigured: { status: 503, error: "plaid_misconfigured", message: "The Plaid credentials were rejected. Check the server configuration." },
   invalid_public_token: { status: 400, error: "invalid_public_token", message: "Plaid did not accept that sign-in. Start again." },
   mutation_during_pagination: { status: 503, error: "sync_conflict", message: "The bank's data changed while it was being read. Try again." },
+  consent_required: { status: 409, error: "consent_required", message: "The bank needs your OK first. Use Get card statements." },
+  no_liabilities: { status: 409, error: "no_liabilities", message: "This bank does not provide card statements through Plaid." },
   item_gone: { status: 404, error: "connection_not_found", message: "Plaid no longer has that connection." },
   unknown: { status: 502, error: "provider_error", message: "Plaid returned an unexpected error. Try again later." },
 };

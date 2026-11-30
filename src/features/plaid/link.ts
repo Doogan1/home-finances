@@ -2,6 +2,7 @@ import "server-only";
 import { Prisma, type LinkAttemptKind, type LinkAttemptStatus, type PrismaClient } from "@/generated/prisma/client";
 import { TokenCryptoError, plaidItemTokenContext } from "@/lib/crypto/tokens";
 import { refreshItemAccounts } from "./accounts";
+import { refreshStatementsQuietly } from "./statements";
 import {
   PlaidFlowError,
   PlaidProviderError,
@@ -73,6 +74,8 @@ export async function beginAttempt(
     connection?: { id: string; accessToken: string };
     /** Reconnect only: let the person add or change the shared accounts. */
     selectAccounts?: boolean;
+    /** Reconnect only: ask the bank to allow card statements (Liabilities); completing it turns them on. */
+    requestStatements?: boolean;
   },
 ): Promise<LinkAttemptStart> {
   const { db, plaid, tokens, redirectUri } = deps;
@@ -86,6 +89,7 @@ export async function beginAttempt(
       plaidItemId: input.connection?.id,
       expiresAt: new Date(now.getTime() + ATTEMPT_LIFETIME_MS),
       requestedHistoryDays: input.kind === "CONNECT" ? REQUESTED_HISTORY_DAYS : null,
+      requestStatements: input.kind === "RECONNECT" && input.requestStatements === true,
     },
   });
 
@@ -97,6 +101,7 @@ export async function beginAttempt(
       redirectUri: redirectUri ?? undefined,
       accessToken: input.connection?.accessToken,
       selectAccounts: input.selectAccounts,
+      ...(input.kind === "RECONNECT" && input.requestStatements ? { consentProducts: ["liabilities" as const] } : {}),
     });
     if (redirectUri) {
       // Only needed if the bank sends the person away (OAuth): the return page
@@ -254,7 +259,7 @@ export async function exchangeLinkAttempt(
  */
 async function completeReconnect(
   deps: LinkDeps,
-  attempt: { id: string; plaidItemId: string | null },
+  attempt: { id: string; plaidItemId: string | null; requestStatements: boolean },
   householdId: string,
 ): Promise<ExchangeResult> {
   const { db } = deps;
@@ -263,13 +268,20 @@ async function completeReconnect(
     throw new PlaidFlowError("connection_not_found");
   }
   const connectionId = attempt.plaidItemId;
-  await db.linkAttempt.update({
-    where: { id: attempt.id },
-    data: { status: "COMPLETED", completedAt: clock(deps), linkTokenCiphertext: null },
-  });
+  await db.$transaction([
+    db.linkAttempt.update({
+      where: { id: attempt.id },
+      data: { status: "COMPLETED", completedAt: clock(deps), linkTokenCiphertext: null },
+    }),
+    // The person allowed card statements at the bank: from now on they are fetched.
+    ...(attempt.requestStatements
+      ? [db.plaidItem.update({ where: { id: connectionId }, data: { statementsWanted: true, statementsErrorCode: null } })]
+      : []),
+  ]);
 
   try {
     const refreshed = await refreshItemAccounts(deps, householdId, connectionId);
+    if (attempt.requestStatements) await refreshStatementsQuietly(deps, householdId, connectionId);
     return { connectionId, status: refreshed.status };
   } catch (error) {
     if (error instanceof PlaidFlowError && error.code === "connection_not_found") throw error;

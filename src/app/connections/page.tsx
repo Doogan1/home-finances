@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import { AttachAccount } from "@/components/attach-account";
+import { CardStatements } from "@/components/card-statements";
 import { ConnectionActions } from "@/components/connection-actions";
 import { PlaidLinkButton } from "@/components/plaid-link";
 import { listAttachCandidates } from "@/features/accounts/attach";
@@ -68,6 +69,7 @@ async function Connections() {
             const disconnected = connection.status === "DISCONNECTED";
             const institutionName = connection.institutionName ?? "this bank";
             const attachedNames = connection.accounts.filter((account) => account.attachedAt !== null).map((account) => account.name);
+            const hasCard = connection.accounts.some((account) => account.active && account.type === "credit");
             return (
               <li key={connection.id} className="card">
                 <h2>
@@ -115,6 +117,15 @@ async function Connections() {
                       <Link href="/accounts">View accounts</Link>
                     </p>
                   </>
+                )}
+                {connection.status === "ACTIVE" && hasCard && (
+                  <CardStatements
+                    connectionId={connection.id}
+                    wanted={connection.statementsWanted}
+                    checkedAt={connection.statementsCheckedAt ? formatTimestamp(connection.statementsCheckedAt) : null}
+                    errorCode={connection.statementsErrorCode}
+                    plaidConfigured={plaidConfigured}
+                  />
                 )}
                 <ConnectionActions
                   connectionId={connection.id}

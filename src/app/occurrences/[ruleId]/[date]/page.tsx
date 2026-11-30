@@ -104,7 +104,12 @@ async function Occurrence({ params, searchParams }: { params: Params; searchPara
       </p>
       <p className="lead">
         <span className={occurrence.estimate ? "estimate" : undefined}>{money(occurrence.amount)}</span>
-        {occurrence.estimate ? " (estimate)" : " (confirmed)"} · {shares.join(" · ")}
+        {occurrence.estimate
+          ? " (estimate)"
+          : occurrence.statementDate
+            ? ` (card statement of ${formatIsoDate(occurrence.statementDate)})`
+            : " (confirmed)"}{" "}
+        · {shares.join(" · ")}
       </p>
       {payments.length > 0 && (
         <section className="notice notice-ok" aria-label="Payments">
@@ -129,7 +134,10 @@ async function Occurrence({ params, searchParams }: { params: Params; searchPara
         <OccurrenceForm
           ruleId={rule.id}
           scheduledOn={date}
-          estimate={rule.typical && date >= rule.typical.from ? rule.typical.amount : version.amount}
+          estimate={
+            rule.statements?.find((s) => s.scheduledOn === date)?.amount ??
+            (rule.typical && date >= rule.typical.from ? rule.typical.amount : version.amount)
+          }
           current={edit && { status: edit.status, confirmedAmount: edit.confirmedAmount, movedTo: edit.movedTo, note: edit.note }}
           input={data.input}
           back={back}

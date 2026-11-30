@@ -64,6 +64,25 @@ export type SyncPage = {
   requestId: string | null;
 };
 
+/**
+ * A credit card's latest posted statement from /liabilities/get. Exact decimal
+ * strings in Plaid's convention (positive = owed); dates as YYYY-MM-DD; null
+ * means the bank did not report it.
+ */
+export type ProviderCardStatement = {
+  externalAccountId: string;
+  currency: string;
+  statementBalance: string | null;
+  statementDate: string | null;
+  dueDate: string | null;
+  minimumPayment: string | null;
+};
+
+export type ProviderLiabilities = { cards: ProviderCardStatement[]; requestId: string | null };
+
+/** Products that update mode can ask the bank to allow on an existing connection. */
+export type ConsentProduct = "liabilities";
+
 export type ProviderAccounts = {
   providerItemId: string;
   institutionId: string | null;
@@ -94,6 +113,12 @@ export interface PlaidGateway {
      * use another trial slot and, at PNC, invalidates the first connection.
      */
     selectAccounts?: boolean;
+    /**
+     * Update mode only: ask the bank to allow these products on the existing
+     * connection (`additional_consented_products`). Consenting costs nothing;
+     * the first call to the product starts its fee.
+     */
+    consentProducts?: ConsentProduct[];
   }): Promise<{
     linkToken: string;
     expiration: Date | null;
@@ -103,6 +128,8 @@ export interface PlaidGateway {
   removeItem(accessToken: string): Promise<void>;
   /** One page of /transactions/sync. `cursor` null means "from the beginning". */
   syncTransactions(accessToken: string, cursor: string | null, count: number): Promise<SyncPage>;
+  /** /liabilities/get, credit cards only. The first successful call starts Plaid's monthly Liabilities fee for the Item. */
+  getLiabilities(accessToken: string): Promise<ProviderLiabilities>;
 }
 
 // ---------------------------------------------------------------------------
@@ -121,6 +148,10 @@ export type PlaidErrorKind =
   | "mutation_during_pagination"
   /** Plaid no longer knows this Item or token (e.g. it was already removed). */
   | "item_gone"
+  /** The person has not allowed this product at the bank; update mode asks them. */
+  | "consent_required"
+  /** The connection has no account the product covers, or the bank does not offer it. */
+  | "no_liabilities"
   | "unknown";
 
 /**
@@ -166,6 +197,8 @@ export type PlaidFlowErrorCode =
   | "sync_throttled"
   | "reconnect_required"
   | "token_unreadable"
+  /** Card statements were asked for on a connection with no credit card. */
+  | "no_card"
   | "provider_error";
 
 /** A failure in the link/refresh flow, with a code the routes map to a status. */

@@ -16,7 +16,7 @@ export const MUTATION_ERROR = {
 
 export type FakePlaidApi = Pick<
   PlaidApi,
-  "linkTokenCreate" | "itemPublicTokenExchange" | "accountsGet" | "itemRemove" | "transactionsSync"
+  "linkTokenCreate" | "itemPublicTokenExchange" | "accountsGet" | "itemRemove" | "transactionsSync" | "liabilitiesGet"
 >;
 
 /**
@@ -98,6 +98,38 @@ export function accountsGetResponse(
   };
 }
 
+type FakeCreditLiability = {
+  account_id: string | null;
+  last_statement_balance: number | null;
+  last_statement_issue_date: string | null;
+  next_payment_due_date: string | null;
+  minimum_payment_amount: number | null;
+};
+
+export const creditCard = (account_id = "acct_card") =>
+  account({ account_id, name: "Plaid Credit Card", type: "credit", subtype: "credit card", mask: "3333" });
+
+export function creditLiability(overrides: Partial<FakeCreditLiability> = {}): FakeCreditLiability {
+  return {
+    account_id: "acct_card",
+    last_statement_balance: 412.5,
+    last_statement_issue_date: "2026-11-10",
+    next_payment_due_date: "2026-12-05",
+    minimum_payment_amount: 35,
+    ...overrides,
+  };
+}
+
+/** A /liabilities/get response; synthetic figures only. */
+export function liabilitiesResponse(credit: FakeCreditLiability[] | null = [creditLiability()], accounts: FakeAccount[] = [creditCard()]) {
+  return {
+    accounts,
+    item: { item_id: "item_synthetic_1", institution_id: "ins_synthetic" },
+    liabilities: { credit, mortgage: null, student: null },
+    request_id: "req_liabilities_1",
+  };
+}
+
 type FakeTransaction = {
   transaction_id: string;
   account_id: string;
@@ -164,6 +196,7 @@ export function createFakePlaidApi() {
     accountsGet: vi.fn<(request: unknown) => Promise<{ data: unknown }>>(async () => ({ data: accountsGetResponse() })),
     itemRemove: vi.fn<(request: unknown) => Promise<{ data: unknown }>>(async () => ({ data: { request_id: "req_remove_1" } })),
     transactionsSync: vi.fn<(request: unknown) => Promise<{ data: unknown }>>(async () => syncPage()),
+    liabilitiesGet: vi.fn<(request: unknown) => Promise<{ data: unknown }>>(async () => ({ data: liabilitiesResponse() })),
   };
   return api;
 }

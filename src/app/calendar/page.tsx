@@ -5,6 +5,7 @@ import { AccountPicker } from "@/components/forecast/account-picker";
 import { NeedsTimeZone, NoForecastAccount } from "@/components/forecast/forecast-notices";
 import { money, signedMoney } from "@/components/forecast/money";
 import { occurrenceHref } from "@/components/forecast/occurrence-link";
+import { amountTitle } from "@/components/forecast/status";
 import { tintClass, tintText } from "@/components/forecast/tint";
 import { calendarMonth, chooseMonth, formatMonth, pastItems, type CalendarDay, type CalendarItem } from "@/features/forecast/calendar";
 import { occurrencesBetween } from "@/features/forecast/occurrences";
@@ -123,7 +124,9 @@ function Day({ day, back }: { day: CalendarDay; back: string }) {
           {day.items.map((item) => (
             <li key={`${item.occurrence.ruleId}-${item.occurrence.scheduledOn}`}>
               <Link href={occurrenceHref(item.occurrence.ruleId, item.occurrence.scheduledOn, back)}>{item.occurrence.ruleName}</Link>{" "}
-              <span className={item.occurrence.estimate ? "estimate" : undefined}>{signedMoney(item.cents)}</span>
+              <span className={item.occurrence.estimate ? "estimate" : undefined} title={amountTitle(item.occurrence)}>
+                {signedMoney(item.cents)}
+              </span>
               {item.past === "unpaid" && <span className="calendar-unpaid"> no payment found</span>}
               {item.past === "hand" && <span className="sr-only"> (marked paid)</span>}
             </li>

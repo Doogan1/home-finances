@@ -5,7 +5,7 @@ import { AccountPicker } from "@/components/forecast/account-picker";
 import { NeedsTimeZone, NoForecastAccount } from "@/components/forecast/forecast-notices";
 import { money, signedMoney } from "@/components/forecast/money";
 import { occurrenceHref } from "@/components/forecast/occurrence-link";
-import { StatusChip } from "@/components/forecast/status";
+import { StatusChip, amountTitle } from "@/components/forecast/status";
 import { tintClass, tintText } from "@/components/forecast/tint";
 import { chooseSeries, loadHouseholdForecast, loadPast } from "@/features/forecast/page-data";
 import { pastRows } from "@/features/forecast/past";
@@ -120,7 +120,7 @@ async function Register({ searchParams }: { searchParams: SearchParams }) {
                 </td>
                 <td
                   className={["num c-amt", row.occurrence.estimate && "estimate", row.cents > 0n && "money-in"].filter(Boolean).join(" ")}
-                  title={row.occurrence.estimate ? "Estimate" : undefined}
+                  title={amountTitle(row.occurrence)}
                 >
                   {signedMoney(row.cents)}
                 </td>

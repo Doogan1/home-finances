@@ -1,7 +1,7 @@
 import "server-only";
 import type { PlaidEnvironment, Prisma, PrismaClient } from "@/generated/prisma/client";
 import { layerPayments } from "@/features/payments/layer";
-import { listPayments, matchRules, toLayerPayment } from "@/features/payments/queries";
+import { listCardStatements, listPayments, matchRules, toLayerPayment } from "@/features/payments/queries";
 import { listHouseholdOverrides, listRules } from "@/features/rules/queries";
 import type { IsoDate } from "@/lib/calendar-date";
 import { FORECAST_DAYS, type ForecastInput } from "./engine";
@@ -13,7 +13,8 @@ import { latestSnapshots, type SnapshotRow } from "./snapshots";
  * environment), each one's latest balance, the rules that are not archived,
  * and their per-date edits with matched bank payments laid over them (a paid
  * date is Paid, for the real amount, on the real day). A rule whose amount
- * varies carries what its payments typically were. The engine itself never
+ * varies carries what its payments typically were, and a bill that pays a card
+ * the amounts its posted statements gave. The engine itself never
  * touches the database.
  */
 export async function loadForecastInput(
@@ -23,7 +24,7 @@ export async function loadForecastInput(
 ): Promise<ForecastInput> {
   const visible = { householdId, OR: [{ plaidItemId: null }, { plaidItem: { environment: options.environment } }] };
   const snapshot = { accountId: true, asOfDate: true, observedAt: true, current: true } as const;
-  const [accounts, typed, fromBank, rules, edits, payments] = await Promise.all([
+  const [accounts, typed, fromBank, rules, edits, payments, statements] = await Promise.all([
     db.account.findMany({
       where: visible,
       select: { id: true, name: true, type: true, subtype: true, includeInForecast: true, cushion: true, archivedAt: true, active: true },
@@ -47,10 +48,16 @@ export async function loadForecastInput(
     listRules(db, householdId),
     listHouseholdOverrides(db, householdId),
     listPayments(db, householdId, options),
+    listCardStatements(db, householdId, options),
   ]);
-  const forecastRules = matchRules(rules, payments, options.today).map(({ id, name, kind, versions, typical }) =>
-    typical ? { id, name, kind, versions, typical } : { id, name, kind, versions },
-  );
+  const forecastRules = matchRules(rules, payments, options.today, statements).map(({ id, name, kind, versions, typical, statements: filled }) => ({
+    id,
+    name,
+    kind,
+    versions,
+    ...(typical ? { typical } : {}),
+    ...(filled ? { statements: filled } : {}),
+  }));
   const overrides = layerPayments(
     forecastRules,
     edits.map(({ ruleId, scheduledOn, status, confirmedAmount, movedTo }) => ({ ruleId, scheduledOn, status, confirmedAmount, movedTo })),

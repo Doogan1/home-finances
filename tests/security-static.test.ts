@@ -39,7 +39,7 @@ const SERVER_ONLY_SPECIFIERS = [
   /^@\/lib\/crypto\//,
   /^@\/lib\/auth\/(auth|household)$/,
   /^@\/lib\/data\//,
-  /^@\/features\/plaid\/(client|link|accounts|lifecycle|sync|deps|http|queries|environment|key-rotation)$/,
+  /^@\/features\/plaid\/(client|link|accounts|lifecycle|sync|deps|http|queries|environment|key-rotation|statements)$/,
   /^@\/generated\/prisma/,
   /^server-only$/,
   /^plaid$/,
@@ -96,6 +96,7 @@ describe("secrets stay on the server", () => {
       "src/features/payments/match.ts", // pure: which transactions look like which bills
       "src/features/payments/layer.ts", // pure: payments over occurrence edits, and typical amounts
       "src/features/payments/differ.ts", // pure: fixed bills whose payments say otherwise
+      "src/features/payments/statements.ts", // pure: which date a card statement fills, and with what
       "src/features/payments/history.ts", // pure: a rule's past, planned against paid
       "src/features/import/workbook.ts", // reads a workbook's bytes into plain values; no database, no files
       "src/features/import/parse.ts", // pure: sheets to typed rows

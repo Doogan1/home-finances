@@ -6,6 +6,7 @@ import {
   PlaidEnvironments,
   Products,
   type AccountBase,
+  type CreditCardLiability,
   type Transaction,
 } from "plaid";
 import { Prisma } from "@/generated/prisma/client";
@@ -13,9 +14,11 @@ import { getServerConfig } from "@/lib/config";
 import {
   PlaidNotConfiguredError,
   PlaidProviderError,
+  type ConsentProduct,
   type PlaidErrorKind,
   type PlaidGateway,
   type ProviderAccount,
+  type ProviderCardStatement,
   type ProviderTransaction,
   type SyncUpdateStatus,
 } from "./types";
@@ -33,7 +36,7 @@ const NO_CURRENCY = "XXX";
 
 type PlaidApiMethods = Pick<
   PlaidApi,
-  "linkTokenCreate" | "itemPublicTokenExchange" | "accountsGet" | "itemRemove" | "transactionsSync"
+  "linkTokenCreate" | "itemPublicTokenExchange" | "accountsGet" | "itemRemove" | "transactionsSync" | "liabilitiesGet"
 >;
 
 export function createPlaidApi(options: {
@@ -80,7 +83,9 @@ const LOGIN_REQUIRED_CODES = new Set([
   "PENDING_DISCONNECT",
   "USER_PERMISSION_REVOKED",
 ]);
-const ENTITLEMENT_CODES = new Set(["INVALID_PRODUCT", "PRODUCT_NOT_ENABLED", "PRODUCTS_NOT_SUPPORTED"]);
+const ENTITLEMENT_CODES = new Set(["INVALID_PRODUCT", "PRODUCT_NOT_ENABLED"]);
+const CONSENT_CODES = new Set(["ADDITIONAL_CONSENT_REQUIRED", "ACCESS_NOT_GRANTED"]);
+const NO_LIABILITY_CODES = new Set(["NO_LIABILITY_ACCOUNTS", "PRODUCTS_NOT_SUPPORTED"]);
 const ITEM_GONE_CODES = new Set(["ITEM_NOT_FOUND", "INVALID_ACCESS_TOKEN"]);
 const MISCONFIGURED_CODES = new Set([
   "INVALID_API_KEYS",
@@ -104,6 +109,8 @@ export function toProviderError(error: unknown): PlaidProviderError {
   if (code && LOGIN_REQUIRED_CODES.has(code)) kind = "login_required";
   else if (code === "TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION") kind = "mutation_during_pagination";
   else if (code === "INVALID_PUBLIC_TOKEN") kind = "invalid_public_token";
+  else if (code && CONSENT_CODES.has(code)) kind = "consent_required";
+  else if (code && NO_LIABILITY_CODES.has(code)) kind = "no_liabilities";
   else if (code && ENTITLEMENT_CODES.has(code)) kind = "missing_entitlement";
   else if (code && ITEM_GONE_CODES.has(code)) kind = "item_gone";
   else if (code && MISCONFIGURED_CODES.has(code)) kind = "misconfigured";
@@ -171,6 +178,20 @@ function toProviderTransaction(t: Transaction): ProviderTransaction {
   };
 }
 
+function toProviderCardStatement(card: CreditCardLiability, currencies: Map<string, string>): ProviderCardStatement | null {
+  if (!card.account_id) return null;
+  return {
+    externalAccountId: card.account_id,
+    currency: currencies.get(card.account_id) ?? NO_CURRENCY,
+    statementBalance: toDecimalString(card.last_statement_balance),
+    statementDate: card.last_statement_issue_date ?? null,
+    dueDate: card.next_payment_due_date ?? null,
+    minimumPayment: toDecimalString(card.minimum_payment_amount),
+  };
+}
+
+const CONSENT_PRODUCTS: Record<ConsentProduct, Products> = { liabilities: Products.Liabilities };
+
 const UPDATE_STATUSES: Record<string, SyncUpdateStatus> = {
   NOT_READY: "NOT_READY",
   INITIAL_UPDATE_COMPLETE: "INITIAL_UPDATE_COMPLETE",
@@ -179,7 +200,7 @@ const UPDATE_STATUSES: Record<string, SyncUpdateStatus> = {
 
 export function createPlaidGateway(api: PlaidApiMethods): PlaidGateway {
   return {
-    async createLinkToken({ clientUserId, historyDays, redirectUri, accessToken, selectAccounts }) {
+    async createLinkToken({ clientUserId, historyDays, redirectUri, accessToken, selectAccounts, consentProducts }) {
       const data = await call(() =>
         api.linkTokenCreate({
           client_name: "Home Finances",
@@ -194,6 +215,10 @@ export function createPlaidGateway(api: PlaidApiMethods): PlaidGateway {
               {
                 access_token: accessToken,
                 ...(selectAccounts ? { update: { account_selection_enabled: true } } : {}),
+                // Asks the bank to allow more products; nothing is billed until one is called.
+                ...(consentProducts && consentProducts.length > 0
+                  ? { additional_consented_products: consentProducts.map((product) => CONSENT_PRODUCTS[product]) }
+                  : {}),
               }
             : {
                 // Transactions only. Auth is not added just to read balances.
@@ -241,6 +266,17 @@ export function createPlaidGateway(api: PlaidApiMethods): PlaidGateway {
         hasMore: data.has_more,
         status: UPDATE_STATUSES[String(data.transactions_update_status)] ?? "UNKNOWN",
         accounts: data.accounts.map(toProviderAccount),
+        requestId: data.request_id ?? null,
+      };
+    },
+
+    async getLiabilities(accessToken) {
+      const data = await call(() => api.liabilitiesGet({ access_token: accessToken }));
+      const currencies = new Map(
+        data.accounts.map((a) => [a.account_id, a.balances.iso_currency_code ?? a.balances.unofficial_currency_code ?? NO_CURRENCY]),
+      );
+      return {
+        cards: (data.liabilities.credit ?? []).flatMap((card) => toProviderCardStatement(card, currencies) ?? []),
         requestId: data.request_id ?? null,
       };
     },

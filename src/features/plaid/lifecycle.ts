@@ -28,18 +28,24 @@ const clock = (deps: LinkDeps) => (deps.now ?? (() => new Date()))();
  * flagged one), since consent can be refreshed before it lapses.
  *
  * `selectAccounts` adds Plaid's account-selection step, the supported way to add
- * accounts to (or drop them from) an existing connection.
+ * accounts to (or drop them from) an existing connection. `requestStatements`
+ * asks the bank to allow card statements (Liabilities) on it instead of linking
+ * the bank again; completing the attempt turns them on (see statements.ts).
  */
 export async function createReconnectAttempt(
   deps: LinkDeps,
   householdId: string,
   sessionId: string,
   connectionId: string,
-  options: { selectAccounts?: boolean } = {},
+  options: { selectAccounts?: boolean; requestStatements?: boolean } = {},
 ): Promise<LinkAttemptStart> {
   const { db, tokens, environment } = deps;
   const item = await db.plaidItem.findFirst({ where: { id: connectionId, householdId, environment } });
   if (!item || !item.accessTokenCiphertext) throw new PlaidFlowError("connection_not_found");
+  if (options.requestStatements) {
+    const cards = await db.account.count({ where: { plaidItemId: item.id, type: "credit", active: true } });
+    if (cards === 0) throw new PlaidFlowError("no_card");
+  }
 
   let accessToken: string;
   try {
@@ -55,6 +61,7 @@ export async function createReconnectAttempt(
     sessionId,
     connection: { id: item.id, accessToken },
     selectAccounts: options.selectAccounts,
+    requestStatements: options.requestStatements,
   });
 }
 

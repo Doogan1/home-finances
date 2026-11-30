@@ -6,6 +6,7 @@ import { splitAmount } from "@/features/rules/splits";
 import { addDays, daysBetween, toIsoDate, type IsoDate } from "@/lib/calendar-date";
 import { fromCents, toCents, type Cents } from "@/lib/cents";
 import { usableTypical, type LayerPayment } from "./layer";
+import { statementAmounts, type CardStatementInput } from "./statements";
 import { proposeMatches, type MatchRule, type MatchTransaction, type Proposal } from "./match";
 import { payeeKey } from "./payee";
 
@@ -100,11 +101,50 @@ export const toLayerPayment = (p: PaymentView): LayerPayment => ({
 
 const live = (rules: readonly RuleView[]) => rules.filter((r) => r.archivedAt === null);
 
-/** The household's rules as the matcher sees them. A rule that varies carries its typical amount from `today` on. */
-export function matchRules(rules: readonly RuleView[], payments: readonly PaymentView[], today: IsoDate | null): MatchRule[] {
+/** Card statements by the card's account id, oldest first. */
+export type StatementsByAccount = ReadonlyMap<string, readonly CardStatementInput[]>;
+
+/**
+ * The household's card statements, for the cards its bills can pay (hand-entered
+ * ones a bank account is attached to) in the active Plaid environment. Amounts
+ * rounded to whole cents.
+ */
+export async function listCardStatements(db: Db, householdId: string, scope: Scope, accountId?: string): Promise<Map<string, CardStatementInput[]>> {
+  const rows = await db.cardStatement.findMany({
+    where: { accountId, account: { householdId, attachedAt: { not: null }, plaidItem: { environment: scope.environment } } },
+    select: { accountId: true, statementDate: true, balance: true, minimum: true, dueDate: true },
+    orderBy: [{ accountId: "asc" }, { statementDate: "asc" }],
+  });
+  const result = new Map<string, CardStatementInput[]>();
+  for (const row of rows) {
+    const statement: CardStatementInput = {
+      statementDate: toIsoDate(row.statementDate),
+      balance: decimal(row.balance),
+      minimum: row.minimum === null ? null : decimal(row.minimum),
+      dueDate: row.dueDate ? toIsoDate(row.dueDate) : null,
+    };
+    result.set(row.accountId, [...(result.get(row.accountId) ?? []), statement]);
+  }
+  return result;
+}
+
+/**
+ * The household's rules as the matcher sees them. A rule that varies carries its
+ * typical amount from `today` on; a bill that pays a card carries the dates its
+ * card's statements fill in.
+ */
+export function matchRules(
+  rules: readonly RuleView[],
+  payments: readonly PaymentView[],
+  today: IsoDate | null,
+  statements: StatementsByAccount = new Map(),
+): MatchRule[] {
   const layer = payments.map(toLayerPayment);
   return live(rules).map((r) => {
-    const rule: MatchRule = { id: r.id, name: r.name, kind: r.kind, versions: r.versions, estimateMode: r.estimateMode };
+    const base: MatchRule = { id: r.id, name: r.name, kind: r.kind, versions: r.versions, estimateMode: r.estimateMode };
+    const own = r.kind === "BILL" && r.paysAccount ? statements.get(r.paysAccount.id) : undefined;
+    const filled = own ? statementAmounts(r.versions, own, r.statementAmount) : [];
+    const rule: MatchRule = filled.length > 0 ? { ...base, statements: filled } : base;
     if (r.estimateMode !== "VARIES" || today === null) return rule;
     const typical = usableTypical(rule, layer);
     return typical ? { ...rule, typical: { amount: fromCents(typical.cents), from: today } } : rule;
@@ -131,7 +171,7 @@ export async function loadMatchState(
   options: Scope & { today: IsoDate | null; since?: IsoDate },
 ): Promise<MatchState> {
   const since = options.since === undefined ? undefined : { gte: new Date(`${options.since}T00:00:00.000Z`) };
-  const [rules, overrides, payments, declines, unmatched] = await Promise.all([
+  const [rules, overrides, payments, declines, unmatched, statements] = await Promise.all([
     listRules(db, householdId),
     listHouseholdOverrides(db, householdId),
     listPayments(db, householdId, options),
@@ -144,8 +184,9 @@ export async function loadMatchState(
       select: { ...transactionFields, account: { select: { name: true } } },
       orderBy: [{ date: "asc" }, { id: "asc" }],
     }),
+    listCardStatements(db, householdId, options),
   ]);
-  const forMatching = matchRules(rules, payments, options.today);
+  const forMatching = matchRules(rules, payments, options.today, statements);
   const proposals = proposeMatches({
     rules: forMatching,
     overrides,

@@ -91,6 +91,9 @@ jobs:
       - run: npx prisma generate
       # A .env of freshly generated throwaway secrets, for this run only.
       - run: npm run setup:env
+      # Placeholder Plaid keys so the app shows its bank pages and routes; the browser
+      # tests stub every Plaid response, and Plaid itself would reject these values.
+      - run: sed -i -e 's/^PLAID_CLIENT_ID=$/PLAID_CLIENT_ID=ci-placeholder/' -e 's/^PLAID_SECRET=$/PLAID_SECRET=ci-placeholder/' .env && grep -cE '^PLAID_(CLIENT_ID|SECRET)=ci-placeholder$' .env | grep -qx 2
       # The dev container runs as `node` (uid 1000), the runner as another user. Its
       # bind-mounted checkout must be writable to it: `prisma generate` replaces
       # src/generated, and next dev writes next-env.d.ts. A throwaway runner only.
@@ -126,6 +129,9 @@ jobs:
       - run: npm ci
       - run: npx prisma generate
       - run: npm run setup:env
+      # Placeholder Plaid keys so the app shows its bank pages and routes; the browser
+      # tests stub every Plaid response, and Plaid itself would reject these values.
+      - run: sed -i -e 's/^PLAID_CLIENT_ID=$/PLAID_CLIENT_ID=ci-placeholder/' -e 's/^PLAID_SECRET=$/PLAID_SECRET=ci-placeholder/' .env && grep -cE '^PLAID_(CLIENT_ID|SECRET)=ci-placeholder$' .env | grep -qx 2
       # The dev container runs as `node` (uid 1000), the runner as another user. Its
       # bind-mounted checkout must be writable to it: `prisma generate` replaces
       # src/generated, and next dev writes next-env.d.ts. A throwaway runner only.

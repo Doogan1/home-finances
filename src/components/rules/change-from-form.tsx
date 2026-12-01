@@ -19,6 +19,7 @@ import { previewChange, type ChangePreview, type Planned, type RuleKind, type St
 import { fromCents } from "@/lib/cents";
 import { postJson } from "../post-json";
 import { AllocationFields } from "./allocation-fields";
+import { RateField } from "./rate-field";
 import { ScheduleFields } from "./schedule-fields";
 
 type Props = {
@@ -28,15 +29,18 @@ type Props = {
   accounts: AccountChoice[];
   names: Record<string, string>;
   today: string;
+  /** The rule earns interest at a rate: show and send the new version's rate. */
+  rate?: boolean;
 };
 
 /** Change from a date: shows what would happen before anything is saved. */
-export function ChangeFromForm({ ruleId, kind, versions, accounts, names, today }: Props) {
+export function ChangeFromForm({ ruleId, kind, versions, accounts, names, today, rate = false }: Props) {
   const router = useRouter();
   const current = latestVersion(versions);
   const [open, setOpen] = useState(false);
   const [from, setFrom] = useState(today);
   const [amount, setAmount] = useState(current.amount);
+  const [ratePercent, setRatePercent] = useState(current.ratePercent ?? "");
   const [allocations, setAllocations] = useState(() => allocationDraftsFrom(current.allocations));
   const [note, setNote] = useState("");
   const [changeSchedule, setChangeSchedule] = useState(false);
@@ -56,6 +60,7 @@ export function ChangeFromForm({ ruleId, kind, versions, accounts, names, today 
   function openForm() {
     setFrom(today);
     setAmount(current.amount);
+    setRatePercent(current.ratePercent ?? "");
     setAllocations(allocationDraftsFrom(current.allocations));
     setNote("");
     setChangeSchedule(false);
@@ -83,6 +88,7 @@ export function ChangeFromForm({ ruleId, kind, versions, accounts, names, today 
       allocations: allocationBodies(allocations),
       note,
       ...(body ? { schedule: body } : {}),
+      ...(rate ? { ratePercent } : {}),
     });
     setSaving(false);
     if (!result.ok) return setError(result.message);
@@ -97,8 +103,9 @@ export function ChangeFromForm({ ruleId, kind, versions, accounts, names, today 
         Starting
         <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} required />
       </label>
+      {rate && <RateField value={ratePercent} onChange={setRatePercent} />}
       <label>
-        Amount
+        {rate ? "Typical amount (used when no balance is known)" : "Amount"}
         <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} required />
       </label>
       <AllocationFields kind={kind} accounts={accounts} value={allocations} onChange={setAllocations} />

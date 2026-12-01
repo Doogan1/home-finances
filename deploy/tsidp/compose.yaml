@@ -1,0 +1,24 @@
+# Tailscale's OIDC provider (tsidp), shared by apps on this server. Not part of
+# a Home Finances release; started once by hand (docs/homelab-deployment.md,
+# "Tailscale sign-in (tsidp)"). Copy this file to ~/tsidp/compose.yaml.
+#
+# tsidp is an experimental community project, hence the pinned tag. v0.0.21
+# (2026-11-18) was the newest release when this file was written and its image
+# tag was confirmed with `docker manifest inspect`. Re-check the releases page
+# (github.com/tailscale/tsidp/releases) at rollout and update the tag on purpose,
+# never by floating on `latest`.
+services:
+  tsidp:
+    image: ghcr.io/tailscale/tsidp:v0.0.21
+    restart: unless-stopped
+    environment:
+      TAILSCALE_USE_WIP_CODE: "1"
+      TS_HOSTNAME: idp
+      # The node's identity lives here; without it every restart is a new node.
+      TS_STATE_DIR: /data
+      # One-time, tagged, pre-approved auth key, only needed for the first start.
+      TS_AUTHKEY: ${TS_AUTHKEY:-}
+    volumes:
+      - tsidp-data:/data
+volumes:
+  tsidp-data:

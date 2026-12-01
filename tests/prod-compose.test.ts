@@ -18,6 +18,10 @@ const APP_ENV = [
   "APP_URL",
   "AUTH_SECRET",
   "DATABASE_URL",
+  "OIDC_CLIENT_ID",
+  "OIDC_CLIENT_SECRET",
+  "OIDC_ISSUER",
+  "OIDC_PROVIDER_NAME",
   "PLAID_CLIENT_ID",
   "PLAID_ENV",
   "PLAID_LIVE_OPT_IN",
@@ -36,6 +40,12 @@ describe("compose.prod.yaml", () => {
   it("gives the app only what it reads, never the owner credentials", () => {
     expect(Object.keys(app.environment ?? {}).sort()).toEqual(APP_ENV);
     expect(JSON.stringify(app)).not.toMatch(/MIGRATION_DATABASE_URL|POSTGRES_|APP_DB_PASSWORD|env_file/);
+  });
+
+  it("passes the sign-in provider settings through, empty unless prod.env sets them", () => {
+    for (const name of ["OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET", "OIDC_PROVIDER_NAME"]) {
+      expect(app.environment?.[name]).toBe("${" + name + ":-}");
+    }
   });
 
   it("publishes the app on loopback only, and the database not at all", () => {

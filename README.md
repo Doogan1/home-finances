@@ -65,7 +65,7 @@ by the Docker build. Steps: [docs/local-development.md](docs/local-development.m
 | Read this | For |
 | --- | --- |
 | [docs/local-development.md](docs/local-development.md) | day-to-day operation: restarts, tests, **backups and restore**, **encryption-key backup and rotation**, Sandbox testing, **going live**, troubleshooting |
-| [docs/auth.md](docs/auth.md) | sign-in, sessions, CSRF, throttling |
+| [docs/auth.md](docs/auth.md) | sign-in (password and optional Tailscale), people and links, sessions, CSRF, throttling |
 | [docs/plaid-link.md](docs/plaid-link.md) | connecting, reconnecting, disconnecting and deleting data; OAuth and its **https** redirect requirement |
 | [docs/transaction-sync.md](docs/transaction-sync.md) | how a sync stays all-or-nothing, and how to inspect it |
 | [docs/local-https.md](docs/local-https.md) | serving the app over https on your own computer (required for real OAuth banks) |
@@ -89,6 +89,12 @@ docker compose exec app npm run auth:bootstrap
 `auth:bootstrap` asks for your name, email and a password (typed hidden, 12+
 characters) and creates the household and its first member. Registration through
 the website is closed; this command is the only way accounts are created.
+
+Sign-in is by password by default. On a tailnet you can optionally add per-person
+sign-in through Tailscale (tsidp, OIDC): people open the app already signed in as
+themselves. It stays off unless the `OIDC_*` settings are set; see
+[docs/auth.md](docs/auth.md#signing-in-with-tailscale-oidc) and
+[docs/homelab-deployment.md](docs/homelab-deployment.md#tailscale-sign-in-tsidp).
 
 Then open <http://localhost:3000> and sign in. The port is published on the loopback interface only. Always browse to `localhost`, not `127.0.0.1`: `APP_URL` is `http://localhost:3000`, the sign-in Origin check compares against it exactly, and the Next.js dev server blocks hot-reload (HMR) for other hostnames.
 (`db:migrate` creates the tables and the restricted database role. It is safe to
@@ -115,7 +121,7 @@ docker compose exec app npm run test:integration   # needs the db service; uses 
 docker compose exec app npm run build
 docker compose exec app npm run db:migrate         # apply migrations + refresh app-role grants
 docker compose exec app npm run db:migrate:dev -- --name describe_the_change   # create a NEW migration
-docker compose exec app npm run auth:bootstrap -- --add-member   # add another person to the household
+docker compose exec app npm run users -- list                 # people and links; `add`, `link`, `unlink`, `set-password`, `rename`
 docker compose exec app npm run sync                 # list connections; `-- <id>` or `-- --all` to sync transactions
 docker compose exec app npm run keys:rotate           # re-encrypt tokens after a key change (dry run unless --apply)
 docker compose exec app npm run preflight             # read-only checklist for linking a real bank

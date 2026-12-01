@@ -1,0 +1,12 @@
+[Unit]
+Description=Home Finances: check GitHub for a new green main every five minutes
+
+# Installed by release.sh, but only ever turned on by hand:
+#   systemctl --user enable --now home-finances-autodeploy.timer
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+RandomizedDelaySec=30s
+
+[Install]
+WantedBy=timers.target

@@ -1,5 +1,6 @@
 #!/bin/sh
-# Runs ON the server, called by `npm run deploy` on the PC (scripts/deploy.mjs).
+# Runs ON the server, called by `npm run deploy` on the PC (scripts/deploy.mjs)
+# or by the automatic deploy timer (deploy/server/autodeploy.sh).
 #
 #   release.sh <release id>   build, back up, migrate, start; restart the previous
 #                             release if the new one does not become healthy
@@ -15,6 +16,12 @@ resolved() { readlink -f "$1"; }
   node $HF_HOME/releases/${1:-<id>}/scripts/setup-env.mjs --out $HF_HOME/prod.env --app-url https://<this server>.<your tailnet>.ts.net
 (see docs/homelab-deployment.md, first-time setup), then deploy again."
 
+# One deploy or rollback at a time. autodeploy.sh takes this lock itself and says so.
+if [ "${HF_DEPLOY_LOCK_HELD:-}" != 1 ]; then
+  exec 7> "$HF_HOME/deploy.lock"
+  flock -n 7 || fail "another deploy is running (perhaps the automatic one: hf autodeploy status). Try again in a few minutes."
+fi
+
 # Start the app of a release folder and wait for its health check.
 start_app() {
   ( cd "$1" && . ./deploy/server/env.sh "$1" && docker compose up -d --wait --wait-timeout 180 app )
@@ -25,6 +32,9 @@ install_helpers() {
   units="$HOME/.config/systemd/user"
   mkdir -p "$units"
   cp ./deploy/server/systemd/home-finances-backup.service ./deploy/server/systemd/home-finances-backup.timer "$units/"
+  # Installed, never enabled here: turning automatic deploys on is the person's step.
+  install -m 700 ./deploy/server/autodeploy.sh "$HF_HOME/autodeploy.sh"
+  cp ./deploy/server/systemd/home-finances-autodeploy.service ./deploy/server/systemd/home-finances-autodeploy.timer "$units/"
   # Never fatal: the release is already live by now.
   { systemctl --user daemon-reload && systemctl --user enable --now home-finances-backup.timer; } > /dev/null 2>&1 \
     || echo "Note: could not enable the nightly backup timer (is lingering enabled? see the doc)." >&2
@@ -38,7 +48,10 @@ if [ "${1:-}" = "--rollback" ]; then
   start_app "$previous" || fail "the previous release did not become healthy either (hf compose logs app)"
   ln -sfn "$previous" "$HF_HOME/current"
   ln -sfn "$current" "$HF_HOME/previous"
+  # Otherwise the timer would redeploy main's head, the release just rolled back.
+  touch "$HF_HOME/autodeploy.paused"
   say "Running $(basename "$previous"). Database migrations from $(basename "$current") were NOT undone."
+  say "Automatic deploys are paused. Once main has a fix: ~/home-finances/hf autodeploy resume"
   exit 0
 fi
 

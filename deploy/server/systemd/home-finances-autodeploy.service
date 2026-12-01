@@ -1,0 +1,9 @@
+[Unit]
+Description=Home Finances: deploy the newest main whose CI passed
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/home-finances/autodeploy.sh
+# A release builds images, backs up and migrates; give it time.
+TimeoutStartSec=30min

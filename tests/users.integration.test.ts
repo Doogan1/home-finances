@@ -104,6 +104,34 @@ describe("linkLogin", () => {
     expect(rows.map((r) => r.accountId)).toEqual(["new@example.test"]);
   });
 
+  it("ends the person's sessions when relinking replaces the login, and keeps them otherwise", async () => {
+    const { partnerId } = await seed();
+    await linkLogin(app, { email: "partner@example.test", login: "old@example.test" });
+    await owner.session.createMany({
+      data: [
+        { userId: partnerId, token: "r1", expiresAt: new Date(Date.now() + 3_600_000) },
+        { userId: partnerId, token: "r2", expiresAt: new Date(Date.now() + 3_600_000) },
+      ],
+    });
+
+    const same = await linkLogin(app, { email: "partner@example.test", login: "Old@Example.test" });
+    expect(same).toEqual({ sessionsRevoked: 0 });
+    expect(await owner.session.count({ where: { userId: partnerId } })).toBe(2);
+
+    const changed = await linkLogin(app, { email: "partner@example.test", login: "new@example.test" });
+    expect(changed).toEqual({ sessionsRevoked: 2 });
+    expect(await owner.session.count({ where: { userId: partnerId } })).toBe(0);
+  });
+
+  it("revokes nothing on a first link", async () => {
+    const { partnerId } = await seed();
+    await owner.session.create({ data: { userId: partnerId, token: "f1", expiresAt: new Date(Date.now() + 3_600_000) } });
+    expect(await linkLogin(app, { email: "partner@example.test", login: "first@example.test" })).toEqual({
+      sessionsRevoked: 0,
+    });
+    expect(await owner.session.count({ where: { userId: partnerId } })).toBe(1);
+  });
+
   it("refuses an unknown person", async () => {
     await seed();
     await expect(linkLogin(app, { email: "nobody@example.test", login: "x@example.test" })).rejects.toBeInstanceOf(

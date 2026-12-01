@@ -447,6 +447,30 @@ describe("signing out", () => {
     expect(marker).toMatch(/Max-Age=2592000/);
   });
 
+  it("sets no marker when OIDC is not configured", async () => {
+    await seed();
+    const plain = createAuth({ db: app, secret: SECRET, baseURL: BASE_URL });
+    const signIn = await plain.handler(
+      new Request(`${BASE_URL}/api/auth/sign-in/email`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: BASE_URL },
+        body: JSON.stringify({ email: "owner@example.test", password: PASSWORD }),
+      }),
+    );
+    expect(signIn.status).toBe(200);
+
+    const response = await plain.handler(
+      new Request(`${BASE_URL}/api/auth/sign-out`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: BASE_URL, cookie: cookieHeader(signIn) },
+        body: "{}",
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(setCookieFor(response, MANUAL_SIGNIN_COOKIE)).toBeUndefined();
+  });
+
   it("does not mark the browser when the sign-out is refused", async () => {
     await seed();
     const cookie = await passwordSession();

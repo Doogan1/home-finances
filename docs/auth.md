@@ -161,7 +161,7 @@ arguments.
 | `add [--no-password]` | Add a member. `--no-password` is for someone who signs in only through Tailscale. |
 | `list` | People, roles, how each can sign in, linked login. Shows no secrets. |
 | `rename <email> [--name <name>] [--email <new>]` | Change a person's name and/or email. |
-| `link <email> <tailscale-login>` | Link a Tailscale login to a person. Refuses a login already linked to someone else. |
+| `link <email> <tailscale-login>` | Link a Tailscale login to a person. Refuses a login already linked to someone else. Relinking to a different login signs that person out everywhere. |
 | `unlink <email>` | Remove the link and sign that person out everywhere. Refuses if they have no password or no link. |
 | `set-password <email>` | Set or replace a password. |
 

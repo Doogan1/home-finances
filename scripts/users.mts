@@ -147,8 +147,9 @@ async function main() {
       }
       case "link": {
         if (rest.length !== 2) usageError();
-        await linkLogin(db, { email: rest[0], login: rest[1] });
+        const { sessionsRevoked } = await linkLogin(db, { email: rest[0], login: rest[1] });
         console.log(`Linked ${rest[0].toLowerCase()} to the Tailscale login ${rest[1].trim().toLowerCase()}.`);
+        if (sessionsRevoked > 0) console.log(`Ended ${sessionsRevoked} signed-in session(s) from the previous login.`);
         return;
       }
       case "unlink": {

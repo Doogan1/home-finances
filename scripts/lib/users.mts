@@ -110,7 +110,7 @@ export async function addMember(
 export async function findSoleHousehold(db: PrismaClient): Promise<{ id: string; name: string }> {
   const households = await db.household.findMany({ select: { id: true, name: true }, take: 2 });
   if (households.length === 0) {
-    throw new UserSetupError("No household exists yet. Run the bootstrap command without --add-member first");
+    throw new UserSetupError("No household exists yet. Run `users init` first");
   }
   if (households.length > 1) {
     throw new UserSetupError("More than one household exists; this command only supports a single household");
@@ -164,9 +164,12 @@ export async function renameUser(
   });
 }
 
-export async function linkLogin(db: PrismaClient, input: { email: string; login: string }): Promise<void> {
+export async function linkLogin(
+  db: PrismaClient,
+  input: { email: string; login: string },
+): Promise<{ sessionsRevoked: number }> {
   const login = loginOrThrow(input.login);
-  await db.$transaction(async (tx) => {
+  return db.$transaction(async (tx) => {
     const user = await requireUser(tx, input.email);
     const holder = await tx.authAccount.findUnique({
       where: { providerId_accountId: { providerId: OIDC_PROVIDER_ID, accountId: login } },
@@ -175,11 +178,19 @@ export async function linkLogin(db: PrismaClient, input: { email: string; login:
     if (holder && holder.userId !== user.id) {
       throw new UserSetupError("That Tailscale login is already linked to another person");
     }
+    const previous = await tx.authAccount.findFirst({
+      where: { userId: user.id, providerId: OIDC_PROVIDER_ID },
+      select: { accountId: true },
+    });
     // One login per person: linking again replaces the old one.
     await tx.authAccount.deleteMany({ where: { userId: user.id, providerId: OIDC_PROVIDER_ID } });
     await tx.authAccount.create({
       data: { userId: user.id, providerId: OIDC_PROVIDER_ID, accountId: login },
     });
+    // Sessions started under a different login should not outlive it.
+    if (!previous || previous.accountId === login) return { sessionsRevoked: 0 };
+    const { count } = await tx.session.deleteMany({ where: { userId: user.id } });
+    return { sessionsRevoked: count };
   });
 }
 

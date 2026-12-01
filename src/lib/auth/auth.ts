@@ -186,7 +186,9 @@ export function createAuth({ db, secret, baseURL, oidc }: AuthDeps) {
       },
     },
 
-    hooks: { before: rejectPostedIdTokens, after: manualSignInMarker(secure) },
+    // The sign-out marker only matters when automatic sign-in exists; without
+    // OIDC, sign-out behaves exactly as stock Better Auth.
+    hooks: { before: rejectPostedIdTokens, ...(oidc ? { after: manualSignInMarker(secure) } : {}) },
 
     // nextCookies must be last: lets sign-in/out set cookies when called from
     // Server Actions.

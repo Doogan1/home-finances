@@ -100,6 +100,7 @@ describe("secrets stay on the server", () => {
       "src/features/payments/differ.ts", // pure: fixed bills whose payments say otherwise
       "src/features/payments/statements.ts", // pure: which date a card statement fills, and with what
       "src/features/payments/history.ts", // pure: a rule's past, planned against paid
+      "src/features/payments/distribution.ts", // pure: how a varying rule's payments spread out
       "src/features/import/workbook.ts", // reads a workbook's bytes into plain values; no database, no files
       "src/features/import/parse.ts", // pure: sheets to typed rows
       "src/features/import/choices.ts", // zod schema for choices.json only

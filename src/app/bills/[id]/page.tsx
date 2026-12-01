@@ -11,10 +11,12 @@ import { ArchiveRuleButton } from "@/components/rules/archive-rule-button";
 import { ChangeFromForm } from "@/components/rules/change-from-form";
 import { EditVersionForm } from "@/components/rules/edit-version-form";
 import { EstimateModeForm } from "@/components/rules/estimate-mode-form";
+import { PaymentSpread } from "@/components/rules/payment-spread";
 import { StatementAmountForm } from "@/components/rules/statement-amount-form";
 import { RuleDetailsForm } from "@/components/rules/rule-details-form";
 import { StopForm } from "@/components/rules/stop-form";
 import { differs } from "@/features/payments/differ";
+import { paymentDistribution, type Distribution } from "@/features/payments/distribution";
 import { paymentHistory, type HistoryRow } from "@/features/payments/history";
 import { TYPICAL_NEEDS, paymentTotals, usableTypical, type Typical } from "@/features/payments/layer";
 import { listCardStatements, listPayments, toLayerPayment } from "@/features/payments/queries";
@@ -76,6 +78,7 @@ async function Rule({ params }: { params: Params }) {
   const forecastRule = { id: rule.id, name: rule.name, kind: rule.kind, versions: rule.versions, ...(filled.length > 0 ? { statements: filled } : {}) };
   const layer = payments.map(toLayerPayment);
   const typical = usableTypical(forecastRule, layer);
+  const totals = paymentTotals(forecastRule, layer);
   const inForecast = rule.estimateMode === "VARIES" && typical ? typical : null;
   const heading = [rule.kind === "INCOME" ? "Income" : "Bill", rule.category, rule.paysAccount && `pays ${rule.paysAccount.name}`]
     .filter(Boolean)
@@ -118,7 +121,8 @@ async function Rule({ params }: { params: Params }) {
           mode={rule.estimateMode}
           planned={versionFor(rule.versions, today).amount}
           typical={typical}
-          payments={paymentTotals(forecastRule, layer).length}
+          payments={totals.length}
+          spread={rule.estimateMode === "VARIES" ? paymentDistribution(totals, today) : null}
         />
       )}
       {card && (
@@ -212,6 +216,7 @@ function Estimate({
   planned,
   typical,
   payments,
+  spread,
 }: {
   ruleId: string;
   archived: boolean;
@@ -219,6 +224,8 @@ function Estimate({
   planned: string;
   typical: Typical | null;
   payments: number;
+  /** For a rule that varies: how its payments spread out. */
+  spread: Distribution | null;
 }) {
   const plan = formatMoney(planned, "USD");
   const working = typical && (
@@ -251,6 +258,7 @@ function Estimate({
           ) : null}
         </p>
       )}
+      {spread && <PaymentSpread distribution={spread} estimate={typical?.cents ?? null} />}
       {!archived && <EstimateModeForm ruleId={ruleId} mode={mode} />}
     </section>
   );

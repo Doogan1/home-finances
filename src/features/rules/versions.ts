@@ -39,7 +39,7 @@ export type RuleErrorCode =
 export const MAX_MOVE_DAYS = 62;
 
 export type RuleKind = "INCOME" | "BILL";
-export type VersionDraft = Pattern & { amount: string; note: string | null; allocations: AllocationLike[] };
+export type VersionDraft = Pattern & { amount: string; note: string | null; allocations: AllocationLike[]; ratePercent?: string | null };
 export type StoredVersion = VersionDraft & DatedPattern & { id: string };
 export type Planned<T> = { ok: true; value: T } | { ok: false; code: RuleErrorCode };
 

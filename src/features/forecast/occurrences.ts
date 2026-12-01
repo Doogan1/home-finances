@@ -31,6 +31,11 @@ export type ForecastRule = {
    * never for an amount the person confirmed or a matched payment.
    */
   statements?: RuleStatement[];
+  /**
+   * Interest at each version's `ratePercent` on the balance of its one account:
+   * the engine works out each future amount while it walks that account's days.
+   */
+  rate?: true;
 };
 export type ForecastOverride = {
   ruleId: string;
@@ -53,6 +58,8 @@ export type ComputedOccurrence = {
   estimate: boolean;
   /** Set when the amount came from the card statement of that date. */
   statementDate?: IsoDate;
+  /** Set when the amount is interest the forecast worked out at this rate (percent). */
+  ratePercent?: string;
   amount: Cents;
   /** Unsigned, in the version's allocation order; they add up to `amount`. */
   shares: Share[];

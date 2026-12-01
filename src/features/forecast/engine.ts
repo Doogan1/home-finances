@@ -1,5 +1,6 @@
 import { addDays, type IsoDate } from "@/lib/calendar-date";
 import { toCents, type Cents } from "@/lib/cents";
+import { accrueDay, creditCents, previousScheduled, rateOn, scaledRate } from "./interest";
 import { occurrencesBetween, type ComputedOccurrence, type ForecastOverride, type ForecastRule } from "./occurrences";
 import type { LatestSnapshot } from "./snapshots";
 
@@ -14,6 +15,11 @@ import type { LatestSnapshot } from "./snapshots";
  *   means the money has left, and the balance predates it.
  * - Income adds each account's share; a bill subtracts it. Items on one day net out.
  * - Only depository accounts are forecast, so a bill paid from a card or a loan moves no cash.
+ * - Rate income (savings interest) is worked out while walking the days: each
+ *   day's closing balance earns the rate ÷ 365, compounding, and a credit date
+ *   takes what has accrued (see interest.ts). Days between the last credit and
+ *   the account's first forecast day count at its starting balance. An amount
+ *   confirmed or paid wins, and the count starts again after it.
  */
 
 export const FORECAST_DAYS = 90;
@@ -82,13 +88,17 @@ export function compareAccounts(a: ForecastAccount, b: ForecastAccount): number 
   return rank(a) - rank(b) || a.name.localeCompare(b.name);
 }
 
+const occurrenceKey = (o: Pick<ComputedOccurrence, "ruleId" | "scheduledOn">) => `${o.ruleId}|${o.scheduledOn}`;
+
+/** One account's days, and the Rate occurrences whose amounts were worked out on the way. */
 function accountSeries(
   account: ForecastAccount,
   snapshot: LatestSnapshot,
   occurrences: readonly ComputedOccurrence[],
+  rules: readonly ForecastRule[],
   today: IsoDate,
   end: IsoDate,
-): AccountSeries {
+): { series: AccountSeries; patched: Map<string, ComputedOccurrence> } {
   const cushion = account.cushion === null ? null : toCents(account.cushion);
   const byDate = new Map<IsoDate, ForecastItem[]>();
   for (const occurrence of occurrences) {
@@ -105,10 +115,45 @@ function accountSeries(
   const days: ForecastDay[] = [];
   let balance = toCents(snapshot.balance);
   let lowest: Lowest | null = null;
+
+  // Rate income into this account: interest accrues as the days are walked.
+  const patched = new Map<string, ComputedOccurrence>();
+  const accruals = rules
+    .filter((r) => r.rate && r.versions.some((v) => v.allocations.length === 1 && v.allocations[0].accountId === account.id))
+    .map((rule) => ({ rule, accrued: 0n }));
+  const accrue = (date: IsoDate, closing: Cents) => {
+    for (const a of accruals) {
+      const rate = rateOn(a.rule.versions, date);
+      if (rate !== null) a.accrued = accrueDay(a.accrued, closing, scaledRate(rate));
+    }
+  };
+  // The days since the last credit, before the forecast begins, at the starting balance.
+  for (const a of accruals) {
+    const from = previousScheduled(a.rule.versions, start);
+    for (let date = from ?? start; date < start; date = addDays(date, 1)) accrue(date, balance);
+  }
+  const credited = (item: ForecastItem, date: IsoDate): ForecastItem => {
+    const a = accruals.find((x) => x.rule.id === item.occurrence.ruleId);
+    if (!a) return item;
+    const amount = creditCents(a.accrued);
+    a.accrued = 0n;
+    if (!item.occurrence.estimate) return item;
+    const rate = rateOn(a.rule.versions, item.occurrence.scheduledOn) ?? rateOn(a.rule.versions, date);
+    const occurrence: ComputedOccurrence = {
+      ...item.occurrence,
+      amount,
+      shares: [{ accountId: account.id, cents: amount }],
+      ...(rate !== null ? { ratePercent: rate } : {}),
+    };
+    patched.set(occurrenceKey(occurrence), occurrence);
+    return { occurrence, cents: amount };
+  };
+
   for (let date = start; date <= end; date = addDays(date, 1)) {
-    const items = byDate.get(date) ?? [];
+    const items = (byDate.get(date) ?? []).map((item) => credited(item, date));
     const opening = balance;
     balance = items.reduce((sum, item) => sum + item.cents, opening);
+    accrue(date, balance);
     days.push({
       date,
       opening,
@@ -121,7 +166,7 @@ function accountSeries(
   }
   // The window always includes today, so there is at least one day.
   if (lowest === null) throw new RangeError("A forecast needs at least one day");
-  return { kind: "forecast", account, snapshot, cushion, days, lowest };
+  return { series: { kind: "forecast", account, snapshot, cushion, days, lowest }, patched };
 }
 
 export function buildForecast(input: ForecastInput): Forecast {
@@ -133,13 +178,18 @@ export function buildForecast(input: ForecastInput): Forecast {
     return date !== undefined && date < min ? date : min;
   }, input.today);
   const occurrences = occurrencesBetween(input.rules, input.overrides, addDays(earliest, -CLEAR_LOOKBACK_DAYS), end);
+  const patched = new Map<string, ComputedOccurrence>();
+  const forecasts = accounts.map((account): AccountForecast => {
+    const snapshot = input.snapshots.get(account.id);
+    if (!snapshot) return { kind: "needs_balance", account };
+    const built = accountSeries(account, snapshot, occurrences, input.rules, input.today, end);
+    for (const [key, occurrence] of built.patched) patched.set(key, occurrence);
+    return built.series;
+  });
   return {
     today: input.today,
     end,
-    occurrences,
-    accounts: accounts.map((account): AccountForecast => {
-      const snapshot = input.snapshots.get(account.id);
-      return snapshot ? accountSeries(account, snapshot, occurrences, input.today, end) : { kind: "needs_balance", account };
-    }),
+    occurrences: occurrences.map((o) => patched.get(occurrenceKey(o)) ?? o),
+    accounts: forecasts,
   };
 }

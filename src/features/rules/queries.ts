@@ -26,7 +26,7 @@ export function toStoredVersion(row: VersionRow): StoredVersion {
     dayOfMonth: row.dayOfMonth,
     secondDay: row.secondDay,
     note: row.note,
-    ratePercent: row.ratePercent?.toFixed() ?? null,
+    ...(row.ratePercent !== null ? { ratePercent: row.ratePercent.toFixed() } : {}),
     allocations: row.allocations.map((a) => ({ accountId: a.accountId, mode: a.mode, value: a.value?.toFixed() ?? null })),
   };
 }

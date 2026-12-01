@@ -344,31 +344,44 @@ browser ──▶ app ──redirect──▶ https://idp.<your-tailnet>.ts.net 
 tsidp is its own small compose project in `~/tsidp/`, shared by every app on the
 server. It is not part of a Home Finances release, and deploying or rolling back
 the app does not touch it. People who should be signed in automatically need
-network access to the `idp` node (port 443) and to the server (port 8444, the app).
+network access to the `idp` node (port 443) and to the server on the port in your
+`APP_URL` (8444 on this server). The server itself must also reach the `idp` node
+on port 443: the app calls it for discovery and the token exchange.
+
+### 0. Deploy this release first
+
+From the PC, `npm run deploy` the release that contains per-person sign-in
+before touching any `OIDC_*` setting. This is safe: with the `OIDC_*` lines empty
+or absent the app stays password-only.
 
 ### 1. Tailscale admin console (you)
 
 1. **Tag and auth key.** In Access controls, add the tag to `tagOwners`, for
    example `"tag:idp": ["autogroup:admin"]`. Under Settings → Keys, generate an
    auth key: **one-time use, pre-approved, tagged `tag:idp`**, short expiry.
-   Keep it for step 2 only.
+   Keep it for step 2 only. Passed on the command line as in step 2, it lands in
+   shell history and in the container's configuration until the container is
+   recreated; being one-time and short-lived is what makes that acceptable, and it
+   is simpler than an env file, so that is what this runbook does.
 2. **Grants.** Everyone who should sign in needs access to the idp node and the
-   app, and admins need tsidp's admin page. Add to the policy file, adjusting the
-   sources to your own people:
+   app, and admins need tsidp's admin page. Adjust the
+   sources to your own people. Add these entries to your existing `grants` array
+   (create the array if there is none) and do not change `acls`:
 
    ```json
-   "grants": [
      { "src": ["autogroup:member"], "dst": ["tag:idp"], "ip": ["443"] },
-     { "src": ["autogroup:member"], "dst": ["<server>"], "ip": ["8444"] },
+     { "src": ["autogroup:member"], "dst": ["<server>"], "ip": ["<port of APP_URL, 8444 here>"] },
      {
        "src": ["autogroup:admin"], "dst": ["tag:idp"],
        "app": { "tailscale.com/cap/tsidp": [{ "allow_admin_ui": true }] }
      }
-   ]
    ```
 
-   `<server>` is your server (its name or a tag). Leave out the second line if
-   your policy already lets those people reach the app. The capability is what
+   `<server>` is your server (its name or a tag). Leave out the second entry if
+   your policy already lets those people reach the app. The server must reach
+   `tag:idp` on 443 too. Here the server node is owned by a user (untagged), so the
+   members entry covers it; if your server is tagged, also add
+   `{ "src": ["tag:<server-tag>"], "dst": ["tag:idp"], "ip": ["443"] }`. The capability is what
    opens tsidp's admin page; without it only the sign-in endpoints work.
 3. MagicDNS and HTTPS Certificates are already on (setup step 3).
 
@@ -399,7 +412,7 @@ and give it:
 
 - a name, such as `Home Finances`;
 - the redirect URI `https://<server>.<your-tailnet>.ts.net:8444/api/auth/callback/oidc`
-  (the `APP_URL` in `prod.env` plus `/api/auth/callback/oidc`).
+  (the `APP_URL` in `prod.env`, with its port, plus `/api/auth/callback/oidc`).
 
 tsidp shows the **client ID and secret once**. Put both in your password manager
 right away.
@@ -421,10 +434,10 @@ Update the copy in your password manager. The app refuses to start if the issuer
 is set without the id and secret, or if the issuer is not `https://`.
 
 The app container must be able to resolve `idp.<your-tailnet>.ts.net`. Check it
-once the release that has this feature is deployed:
+once the release that has this feature is deployed. `ssh homelab`, then run:
 
-```powershell
-ssh homelab "home-finances/hf compose exec app node -e \"fetch('https://idp.<your-tailnet>.ts.net/.well-known/openid-configuration').then(r=>console.log(r.status))\""
+```sh
+~/home-finances/hf compose exec app node -e "fetch('https://idp.<your-tailnet>.ts.net/.well-known/openid-configuration').then(r=>console.log(r.status))"
 ```
 
 `200` means all is well. If it fails with a name-resolution error, the container's
@@ -438,17 +451,18 @@ default DNS does not know MagicDNS names. Add to the `app` service in
 and run the check again. (It is deliberately not in the file until a check shows
 it is needed.)
 
-### 5. Restart the app and link people
+### 5. Link people, then restart the app
 
 ```powershell
-ssh homelab home-finances/hf compose up -d --wait app
 ssh -t homelab home-finances/hf users list
 ssh -t homelab home-finances/hf users link you@example.com <your-tailscale-login>
 ssh -t homelab home-finances/hf users add --no-password
 ssh -t homelab home-finances/hf users link partner@example.com <their-tailscale-login>
+ssh homelab home-finances/hf compose up -d --wait app
 ```
 
-`users add` asks for the name and email at prompts; `--no-password` is for
+`users link` only writes rows, so linking before the restart changes nothing for
+anyone until the app picks up the `OIDC_*` lines. `users add` asks for the name and email at prompts; `--no-password` is for
 someone who will sign in only through Tailscale. If the existing shared sign-in
 should become yours, `users rename <current-email> --name "<your name>"` (and
 `--email <new>`) changes it in place; household data does not move. Give each
@@ -458,7 +472,7 @@ lower-cases it when comparing). Keep a password on at least your own sign-in:
 
 ### 6. Check it
 
-1. On your PC, open `https://<server>.<your-tailnet>.ts.net:8444` in a private
+1. On your PC, open your `APP_URL` (`https://<server>.<your-tailnet>.ts.net:8444` here) in a private
    window: you should land on the app signed in as yourself, with "Signed in as
    …" at the top.
 2. Sign out. You should get the login page with **Sign in with Tailscale**; use it
@@ -475,10 +489,17 @@ lower-cases it when comparing). Keep a password on at least your own sign-in:
 |---|---|
 | "Tailscale sign-in isn't available right now." | The app could not read the provider's settings or reach it. Run the `fetch` check from step 4. Name does not resolve: add the `dns:` line. Connection refused or timeout: `ssh homelab "cd tsidp && docker compose ps && docker compose logs --tail 50 tsidp"`, and make sure the `idp` node is online. |
 | "Your Tailscale account isn't set up…" | That login is not linked. `hf users list`, then `hf users link <email> <login>`. |
-| "Tailscale sign-in didn't work." | Most often a redirect URI that does not match the one registered in tsidp exactly (scheme, host, `:8444`, path), or a wrong client secret. Fix it in tsidp's admin page or `prod.env`, then restart the app. |
+| "Tailscale sign-in didn't work." | Most often a redirect URI that does not match the one registered in tsidp exactly (scheme, host, port, path), or a wrong client secret. Fix it in tsidp's admin page or `prod.env`, then restart the app. |
 | The first sign-in after the app starts hangs, password sign-in included. | **Known limitation.** The sign-in library has no timeout when it reads the provider's settings. If the issuer accepts a connection but never answers, the first auth request after the app starts can stall. Restarting tsidp (`cd ~/tsidp && docker compose restart`) or the app (`hf compose up -d --force-recreate app`) clears it. To take the provider out of the picture, blank the `OIDC_*` lines and restart the app. |
 | The browser keeps showing the login page instead of signing in. | It has the `hf_manual_signin` cookie from a sign-out. Use **Sign in with Tailscale** once; that clears it. |
 | tsidp came back as a new node with no clients. | Its `tsidp-data` volume was removed. Start it again with a new auth key (step 2) and register the client again, then update `prod.env`. |
+
+### Turning it off
+
+Blank the four `OIDC_*` lines in `prod.env`, then
+`ssh homelab home-finances/hf compose up -d --wait app`. The app is password-only
+again; links stay in the database. Optionally stop tsidp too:
+`ssh homelab "cd tsidp && docker compose down"` (keeps its volume).
 
 ### Other apps on the server
 

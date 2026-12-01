@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { PasswordPolicyError, assertPasswordPolicy, hashPassword } from "@/lib/auth/password";
-import { OIDC_PROVIDER_ID, normalizeLogin } from "@/lib/auth/provider";
+import { CREDENTIAL_PROVIDER_ID, OIDC_PROVIDER_ID, normalizeLogin } from "@/lib/auth/provider";
 
 export { listPeople, type Person } from "@/lib/data/people";
 
@@ -57,7 +57,7 @@ async function createUser(tx: Tx, person: { name: string; email: string }, passw
   // Someone who signs in through Tailscale only has no credential row.
   if (passwordHash) {
     await tx.authAccount.create({
-      data: { userId: user.id, accountId: user.id, providerId: "credential", password: passwordHash },
+      data: { userId: user.id, accountId: user.id, providerId: CREDENTIAL_PROVIDER_ID, password: passwordHash },
     });
   }
   return user;
@@ -122,8 +122,8 @@ export async function householdCount(db: PrismaClient): Promise<number> {
   return db.household.count();
 }
 
-const CREDENTIAL_PROVIDER_ID = "credential";
-
+// The functions below look people up by email alone: they are for the single-household
+// `users` command and do no household check.
 function lookupEmail(email: string): string {
   return email.trim().toLowerCase();
 }
@@ -194,7 +194,10 @@ export async function unlinkLogin(db: PrismaClient, input: { email: string }): P
     if (!credential) {
       throw new UserSetupError(`${user.email} has no password; set one first so they can still sign in`);
     }
-    await tx.authAccount.deleteMany({ where: { userId: user.id, providerId: OIDC_PROVIDER_ID } });
+    const { count: removed } = await tx.authAccount.deleteMany({
+      where: { userId: user.id, providerId: OIDC_PROVIDER_ID },
+    });
+    if (removed === 0) throw new UserSetupError(`${user.email} has no Tailscale login linked`);
     // Sessions started through Tailscale should not outlive the link.
     const { count } = await tx.session.deleteMany({ where: { userId: user.id } });
     return { sessionsRevoked: count };

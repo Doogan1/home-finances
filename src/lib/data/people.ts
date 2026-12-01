@@ -1,5 +1,5 @@
 import type { PrismaClient } from "@/generated/prisma/client";
-import { OIDC_PROVIDER_ID } from "@/lib/auth/provider";
+import { CREDENTIAL_PROVIDER_ID, OIDC_PROVIDER_ID } from "@/lib/auth/provider";
 
 /**
  * The people in one household and how each signs in. No "server-only" import:
@@ -27,7 +27,7 @@ export async function listPeople(db: PrismaClient, householdId: string): Promise
           id: true,
           name: true,
           email: true,
-          authAccounts: { select: { providerId: true, accountId: true } },
+          authAccounts: { select: { providerId: true, accountId: true, password: true } },
         },
       },
     },
@@ -37,7 +37,7 @@ export async function listPeople(db: PrismaClient, householdId: string): Promise
     name: user.name,
     email: user.email,
     role,
-    hasPassword: user.authAccounts.some((a) => a.providerId === "credential"),
+    hasPassword: user.authAccounts.some((a) => a.providerId === CREDENTIAL_PROVIDER_ID && a.password !== null),
     login: user.authAccounts.find((a) => a.providerId === OIDC_PROVIDER_ID)?.accountId ?? null,
   }));
 }

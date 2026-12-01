@@ -123,6 +123,15 @@ describe("unlinkLogin", () => {
     expect(await owner.authAccount.count({ where: { userId, providerId: OIDC_PROVIDER_ID } })).toBe(1);
   });
 
+  it("refuses when the person has no Tailscale login linked, revoking nothing", async () => {
+    const { partnerId } = await seed();
+    await owner.session.create({ data: { userId: partnerId, token: "t1", expiresAt: new Date(Date.now() + 3_600_000) } });
+    await expect(unlinkLogin(app, { email: "partner@example.test" })).rejects.toThrow(
+      "partner@example.test has no Tailscale login linked",
+    );
+    expect(await owner.session.count({ where: { userId: partnerId } })).toBe(1);
+  });
+
   it("removes the link and ends every session of that person", async () => {
     const { partnerId } = await seed();
     await linkLogin(app, { email: "partner@example.test", login: "partner@example.test" });

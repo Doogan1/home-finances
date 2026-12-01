@@ -65,7 +65,7 @@ function parseOptions(args: string[], allowed: string[]): { positional: string[]
       continue;
     }
     const value = args[++i];
-    if (value === undefined) usageError();
+    if (value === undefined || value.startsWith("--")) usageError();
     flags.set(name, value);
   }
   return { positional, flags };

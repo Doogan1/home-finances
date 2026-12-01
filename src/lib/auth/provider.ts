@@ -6,6 +6,9 @@
 /** Better Auth provider id for Tailscale sign-in (generic OIDC). */
 export const OIDC_PROVIDER_ID = "oidc";
 
+/** Better Auth provider id for email and password sign-in. */
+export const CREDENTIAL_PROVIDER_ID = "credential";
+
 /** Set when someone chooses the password form, so auto sign-in does not undo it. */
 export const MANUAL_SIGNIN_COOKIE = "hf_manual_signin";
 

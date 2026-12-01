@@ -1,0 +1,213 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from "vitest";
+import type { PrismaClient } from "@/generated/prisma/client";
+import { createAuth, type Auth } from "@/lib/auth/auth";
+import { resolveHousehold } from "@/lib/auth/household";
+import { OIDC_PROVIDER_ID } from "@/lib/auth/provider";
+import { addMember, createHouseholdWithOwner, linkLogin } from "../scripts/lib/users.mjs";
+import { startFakeIssuer, type FakeIssuer } from "./helpers/fake-oidc";
+import { createTestClient, truncateAll } from "./helpers/test-db";
+
+// Sign-in through an OIDC issuer (Tailscale's tsidp in production, a local fake
+// here). Only people whose login was linked with `users link` may sign in: the
+// link key is the lower-cased login (the ID token's `email`), never the
+// numeric `sub`, and nobody is created or implicitly linked by email.
+
+const { ownerUrl, appUrl } = inject("testDatabase");
+const BASE_URL = "http://localhost:3000";
+const SECRET = "test-secret-".padEnd(48, "s");
+const PASSWORD = "correct horse battery staple";
+
+let owner: PrismaClient;
+let app: PrismaClient;
+let issuer: FakeIssuer;
+let auth: Auth;
+
+beforeAll(async () => {
+  owner = createTestClient(ownerUrl);
+  app = createTestClient(appUrl);
+  issuer = await startFakeIssuer();
+});
+afterAll(async () => {
+  await issuer.close();
+  await owner.$disconnect();
+  await app.$disconnect();
+});
+beforeEach(async () => {
+  await truncateAll(owner);
+  auth = createAuth({
+    db: app,
+    secret: SECRET,
+    baseURL: BASE_URL,
+    oidc: {
+      issuer: issuer.issuer,
+      clientId: issuer.clientId,
+      clientSecret: issuer.clientSecret,
+      providerName: "Tailscale",
+    },
+  });
+});
+
+/** Cookie request-header value from a response's Set-Cookie headers. */
+function cookieHeader(response: Response): string {
+  return response.headers
+    .getSetCookie()
+    .map((c) => c.split(";")[0])
+    .filter((c) => !c.endsWith("="))
+    .join("; ");
+}
+
+function startSignIn(target: Auth): Promise<Response> {
+  return target.handler(
+    new Request(`${BASE_URL}/api/auth/sign-in/social`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: BASE_URL },
+      body: JSON.stringify({ provider: OIDC_PROVIDER_ID, callbackURL: "/", errorCallbackURL: "/login" }),
+    }),
+  );
+}
+
+/** Drives the redirect flow like a browser would, returning the app's final callback response. */
+async function signInWithIssuer(login: string | null): Promise<{ response: Response; cookie: string }> {
+  issuer.setNextLogin(login);
+  const started = await startSignIn(auth);
+  expect(started.status).toBe(200);
+  const { url } = (await started.json()) as { url: string };
+  expect(url.startsWith(`${issuer.issuer}/authorize`)).toBe(true);
+  const stateCookie = cookieHeader(started);
+
+  const authorized = await fetch(url, { redirect: "manual" });
+  expect(authorized.status).toBe(302);
+  const callback = authorized.headers.get("location")!;
+  expect(callback.startsWith(`${BASE_URL}/api/auth/callback/${OIDC_PROVIDER_ID}?`)).toBe(true);
+
+  const response = await auth.handler(new Request(callback, { headers: { cookie: stateCookie } }));
+  return { response, cookie: cookieHeader(response) };
+}
+
+async function seed() {
+  const { householdId, userId: ownerId } = await createHouseholdWithOwner(owner, {
+    householdName: "Test",
+    name: "Owner",
+    email: "owner@example.test",
+    password: PASSWORD,
+  });
+  const { userId: partnerId } = await addMember(owner, {
+    householdId,
+    name: "Partner",
+    email: "partner@example.test",
+    password: null,
+  });
+  return { householdId, ownerId, partnerId };
+}
+
+function expectErrorRedirect(response: Response): string {
+  expect(response.status).toBe(302);
+  const location = response.headers.get("location") ?? "";
+  expect(location).toMatch(/^\/login\?error=/);
+  expect(response.headers.getSetCookie().join("\n")).not.toContain("session_token=");
+  return new URL(location, BASE_URL).searchParams.get("error") ?? "";
+}
+
+describe("signing in through the OIDC issuer", () => {
+  it("signs a linked person in, matching the login rather than their email", async () => {
+    const { householdId, partnerId } = await seed();
+    // The login differs from the app email on purpose: only the link counts.
+    await linkLogin(owner, { email: "partner@example.test", login: "partner.tailnet@example.test" });
+
+    const { response, cookie } = await signInWithIssuer("partner.tailnet@example.test");
+
+    expect(response.status).toBe(302);
+    expect(response.headers.get("location")).toBe("/");
+    expect(cookie).toContain("session_token=");
+    const context = await resolveHousehold({ auth, db: app }, new Headers({ cookie }));
+    expect(context).toMatchObject({ userId: partnerId, householdId, role: "MEMBER" });
+
+    // Still one link, keyed by the login; the user's email is untouched and
+    // provider tokens are stored encrypted.
+    const links = await owner.authAccount.findMany({ where: { providerId: OIDC_PROVIDER_ID } });
+    expect(links).toHaveLength(1);
+    expect(links[0]).toMatchObject({ userId: partnerId, accountId: "partner.tailnet@example.test" });
+    expect(links[0].accessToken).toBeTruthy();
+    expect(links[0].accessToken).not.toMatch(/^[0-9a-f]{32}$/);
+    expect((await owner.user.findUniqueOrThrow({ where: { id: partnerId } })).email).toBe("partner@example.test");
+  });
+
+  it("matches the login case-insensitively", async () => {
+    const { partnerId } = await seed();
+    await linkLogin(owner, { email: "partner@example.test", login: "partner@example.test" });
+
+    const { response, cookie } = await signInWithIssuer("Partner@Example.test");
+
+    expect(response.headers.get("location")).toBe("/");
+    const context = await resolveHousehold({ auth, db: app }, new Headers({ cookie }));
+    expect(context?.userId).toBe(partnerId);
+  });
+
+  it("does not link an unlinked login to a person just because the email matches", async () => {
+    await seed();
+    // Verified on both sides, so only the no-implicit-linking rule stands in the way.
+    await owner.user.updateMany({ data: { emailVerified: true } });
+    const accountsBefore = await owner.authAccount.count();
+
+    const { response } = await signInWithIssuer("partner@example.test");
+
+    expect(expectErrorRedirect(response)).toBe("account_not_linked");
+    expect(await owner.session.count()).toBe(0);
+    expect(await owner.authAccount.count()).toBe(accountsBefore);
+  });
+
+  it("does not create anyone for an unknown login", async () => {
+    await seed();
+    const usersBefore = await owner.user.count();
+
+    const { response } = await signInWithIssuer("stranger@example.test");
+
+    expect(expectErrorRedirect(response)).toBe("signup_disabled");
+    expect(await owner.user.count()).toBe(usersBefore);
+    expect(await owner.session.count()).toBe(0);
+  });
+
+  it("never matches a link stored under the numeric subject", async () => {
+    const { partnerId } = await seed();
+    // What the default `profile.sub` key would have looked for.
+    await owner.authAccount.create({
+      data: { userId: partnerId, providerId: OIDC_PROVIDER_ID, accountId: issuer.subjectFor("stranger@example.test") },
+    });
+
+    const { response } = await signInWithIssuer("stranger@example.test");
+
+    expectErrorRedirect(response);
+    expect(await owner.session.count()).toBe(0);
+  });
+
+  it("refuses an ID token whose signature does not verify", async () => {
+    await seed();
+    await linkLogin(owner, { email: "partner@example.test", login: "partner@example.test" });
+    issuer.tamperNextToken();
+
+    const { response } = await signInWithIssuer("partner@example.test");
+
+    expectErrorRedirect(response);
+    expect(await owner.session.count()).toBe(0);
+  });
+
+  it("refuses a token without a usable login", async () => {
+    await seed();
+    await linkLogin(owner, { email: "partner@example.test", login: "partner@example.test" });
+
+    expectErrorRedirect((await signInWithIssuer(null)).response);
+    // An email claim that is not name@domain gives an empty subject.
+    expectErrorRedirect((await signInWithIssuer("partner")).response);
+    expect(await owner.session.count()).toBe(0);
+  });
+});
+
+describe("without OIDC configured", () => {
+  it("has no OIDC provider to sign in with", async () => {
+    const plain = createAuth({ db: app, secret: SECRET, baseURL: BASE_URL });
+
+    const response = await startSignIn(plain);
+
+    expect(response.ok).toBe(false);
+  });
+});

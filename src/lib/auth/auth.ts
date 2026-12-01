@@ -2,11 +2,13 @@ import "server-only";
 import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import { nextCookies } from "better-auth/next-js";
+import { genericOAuth } from "better-auth/plugins/generic-oauth";
 import type { PrismaClient } from "@/generated/prisma/client";
-import { getServerConfig } from "@/lib/config";
+import { getServerConfig, type ServerConfig } from "@/lib/config";
 import { getDb } from "@/lib/db";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, hashPassword, verifyPassword } from "./password";
 import { shouldUseSecureCookies } from "./origin";
+import { OIDC_PROVIDER_ID, normalizeLogin } from "./provider";
 
 const SESSION_LIFETIME_SECONDS = 60 * 60 * 24 * 7; // 7 days
 const SESSION_REFRESH_SECONDS = 60 * 60 * 24; // extend at most once a day
@@ -16,13 +18,54 @@ const SESSION_REFRESH_SECONDS = 60 * 60 * 24; // extend at most once a day
 const SIGN_IN_WINDOW_SECONDS = 60;
 const SIGN_IN_MAX_ATTEMPTS = 5;
 
-type AuthDeps = { db: PrismaClient; secret: string; baseURL: string };
+type AuthDeps = { db: PrismaClient; secret: string; baseURL: string; oidc?: ServerConfig["oidc"] };
+
+/**
+ * The key an OIDC sign-in is matched on: the ID token's `email` claim (the
+ * Tailscale login), lower-cased as `users link` stores it. A missing or
+ * malformed login gives "", which Better Auth rejects, so sign-in fails closed.
+ */
+function loginSubject(email: unknown): string {
+  try {
+    return normalizeLogin(typeof email === "string" ? email : "");
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Sign-in through an OIDC issuer such as Tailscale's tsidp. Register the
+ * callback `${APP_URL}/api/auth/callback/oidc` with the issuer.
+ */
+function oidcPlugin(oidc: NonNullable<ServerConfig["oidc"]>) {
+  return genericOAuth({
+    config: [
+      {
+        providerId: OIDC_PROVIDER_ID,
+        name: oidc.providerName,
+        discoveryUrl: `${oidc.issuer}/.well-known/openid-configuration`,
+        clientId: oidc.clientId,
+        clientSecret: oidc.clientSecret,
+        scopes: ["openid", "email", "profile"],
+        pkce: true,
+        // Never fall back to trusting an unverified token if discovery is
+        // incomplete: identity comes from ID-token claims.
+        requireIdTokenVerification: true,
+        // Only people linked with `users link` may sign in.
+        disableSignUp: true,
+        // The link is the login name, not the numeric `sub`: it is what the owner
+        // sees in the Tailscale admin console and types into `users link`.
+        accountSubject: ({ profile }) => loginSubject(profile.email),
+      },
+    ],
+  });
+}
 
 /**
  * The one place authentication is configured. See docs/auth.md for why Better
  * Auth was chosen and what each setting is for.
  */
-export function createAuth({ db, secret, baseURL }: AuthDeps) {
+export function createAuth({ db, secret, baseURL, oidc }: AuthDeps) {
   const secure = shouldUseSecureCookies(baseURL);
 
   return betterAuth({
@@ -45,9 +88,17 @@ export function createAuth({ db, secret, baseURL }: AuthDeps) {
       password: { hash: hashPassword, verify: verifyPassword },
     },
 
-    // Our bank "Account" model owns that name; the credential table is
-    // AuthAccount.
-    account: { modelName: "authAccount" },
+    account: {
+      // Our bank "Account" model owns that name; the credential table is
+      // AuthAccount.
+      modelName: "authAccount",
+      // Provider access and refresh tokens are stored encrypted with the auth
+      // secret.
+      encryptOAuthTokens: true,
+      // A provider login never attaches itself to someone who merely has the
+      // same email: links are made only by the owner, with `users link`.
+      accountLinking: { disableImplicitLinking: true },
+    },
 
     session: {
       expiresIn: SESSION_LIFETIME_SECONDS,
@@ -83,8 +134,9 @@ export function createAuth({ db, secret, baseURL }: AuthDeps) {
       },
     },
 
-    // Must be last: lets sign-in/out set cookies when called from Server Actions.
-    plugins: [nextCookies()],
+    // nextCookies must be last: lets sign-in/out set cookies when called from
+    // Server Actions.
+    plugins: [...(oidc ? [oidcPlugin(oidc)] : []), nextCookies()],
   });
 }
 
@@ -102,6 +154,7 @@ export function getAuth(): Auth {
       db: getDb(),
       secret: config.authSecret,
       baseURL: config.appUrl,
+      oidc: config.oidc,
     });
   }
   return globalForAuth.homeFinancesAuth;

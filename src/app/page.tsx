@@ -6,6 +6,8 @@ import { HomeChart } from "@/components/forecast/home-chart";
 import { money } from "@/components/forecast/money";
 import { NextDays } from "@/components/forecast/next-days";
 import { needsAttention, upcoming } from "@/features/forecast/attention";
+import { rateDiffers } from "@/features/forecast/interest";
+import { loadInterestChecks } from "@/features/forecast/interest-queries";
 import { chooseSeries, loadHouseholdForecast } from "@/features/forecast/page-data";
 import { loadPaymentAttention } from "@/features/payments/page-data";
 import { requireHouseholdOrRedirect } from "@/lib/auth/household";
@@ -66,6 +68,13 @@ async function Overview({ householdId, chosen }: { householdId: string; chosen: 
     typical: money(d.typical.cents),
     count: d.typical.count,
   }));
+  // Interest at a rate whose latest credit says the rate is something else.
+  const rates = (await loadInterestChecks(getDb(), householdId, data)).flatMap((check) => {
+    const row = check.rows[0];
+    return row && rateDiffers(row) && row.inferred !== null && row.stated !== null
+      ? [{ ruleId: check.ruleId, ruleName: check.ruleName, inferred: row.inferred.toFixed(2), stated: row.stated }]
+      : [];
+  });
 
   return (
     <>
@@ -90,7 +99,7 @@ async function Overview({ householdId, chosen }: { householdId: string; chosen: 
       <div className="split">
         <section aria-labelledby="attention-heading" className="panel">
           <h2 id="attention-heading">Needs attention</h2>
-          <NeedsAttention attention={needsAttention(data.forecast, data.input)} questions={payments.questions} differ={differ} />
+          <NeedsAttention attention={needsAttention(data.forecast, data.input)} questions={payments.questions} differ={differ} rates={rates} />
         </section>
         <section aria-labelledby="next-heading" className="panel">
           <h2 id="next-heading">Next 7 days</h2>

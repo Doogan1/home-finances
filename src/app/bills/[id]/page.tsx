@@ -11,6 +11,7 @@ import { ArchiveRuleButton } from "@/components/rules/archive-rule-button";
 import { ChangeFromForm } from "@/components/rules/change-from-form";
 import { EditVersionForm } from "@/components/rules/edit-version-form";
 import { EstimateModeForm } from "@/components/rules/estimate-mode-form";
+import { InterestRatePanel } from "@/components/rules/interest-rate-panel";
 import { PaymentSpread } from "@/components/rules/payment-spread";
 import { StatementAmountForm } from "@/components/rules/statement-amount-form";
 import { RuleDetailsForm } from "@/components/rules/rule-details-form";
@@ -21,7 +22,10 @@ import { paymentHistory, type HistoryRow } from "@/features/payments/history";
 import { TYPICAL_NEEDS, paymentTotals, usableTypical, type Typical } from "@/features/payments/layer";
 import { listCardStatements, listPayments, toLayerPayment } from "@/features/payments/queries";
 import { statementAmounts, type CardStatementInput } from "@/features/payments/statements";
+import { apyPercent, type InterestRow } from "@/features/forecast/interest";
+import { loadInterestChecks } from "@/features/forecast/interest-queries";
 import type { RuleStatement } from "@/features/forecast/occurrences";
+import { loadHouseholdForecast } from "@/features/forecast/page-data";
 import { getPlaidEnvironment } from "@/features/plaid/environment";
 import { formatMoney } from "@/features/plaid/format";
 import type { AccountChoice } from "@/features/rules/form-drafts";
@@ -80,6 +84,9 @@ async function Rule({ params }: { params: Params }) {
   const typical = usableTypical(forecastRule, layer);
   const totals = paymentTotals(forecastRule, layer);
   const inForecast = rule.estimateMode === "VARIES" && typical ? typical : null;
+  // Interest at a rate: coming amounts come from the forecast, and each credit is checked against the rate.
+  const rated = rule.estimateMode === "RATE" ? await rateDetails(householdId, rule.id) : null;
+  const rateAccount = rule.estimateMode === "RATE" ? latest.allocations[0]?.accountId : undefined;
   const heading = [rule.kind === "INCOME" ? "Income" : "Bill", rule.category, rule.paysAccount && `pays ${rule.paysAccount.name}`]
     .filter(Boolean)
     .join(" · ");
@@ -106,8 +113,16 @@ async function Rule({ params }: { params: Params }) {
             </p>
             <p>{describeVersion(version, nameOf)}</p>
             {version.note && <p className="muted">{version.note}</p>}
+            {version.ratePercent && rule.estimateMode === "RATE" && <p className="muted">Interest at {version.ratePercent}%</p>}
             {!rule.archivedAt && (
-              <EditVersionForm ruleId={rule.id} kind={rule.kind} version={version} isLatest={version.id === latest.id} accounts={choices} />
+              <EditVersionForm
+                ruleId={rule.id}
+                kind={rule.kind}
+                version={version}
+                isLatest={version.id === latest.id}
+                accounts={choices}
+                rate={rule.estimateMode === "RATE"}
+              />
             )}
           </li>
         ))}
@@ -117,12 +132,22 @@ async function Rule({ params }: { params: Params }) {
       {today && (
         <Estimate
           ruleId={rule.id}
+          kind={rule.kind}
           archived={rule.archivedAt !== null}
           mode={rule.estimateMode}
+          ratePercent={versionFor(rule.versions, today).ratePercent ?? null}
+          accountName={rateAccount ? nameOf(rateAccount) : null}
           planned={versionFor(rule.versions, today).amount}
           typical={typical}
           payments={totals.length}
           spread={rule.estimateMode === "VARIES" ? paymentDistribution(totals, today) : null}
+        />
+      )}
+      {today && rule.estimateMode === "RATE" && (
+        <InterestRatePanel
+          stated={versionFor(rule.versions, today).ratePercent ?? null}
+          rows={rated?.rows ?? null}
+          accountName={rateAccount ? nameOf(rateAccount) : "the account"}
         />
       )}
       {card && (
@@ -142,6 +167,7 @@ async function Rule({ params }: { params: Params }) {
           overrides={overrides}
           nameOf={nameOf}
           typical={inForecast}
+          projected={rated?.projected}
           statements={new Map(filled.map((s) => [s.scheduledOn, s]))}
           paid={new Set(payments.flatMap((p) => (p.scheduledOn ? [p.scheduledOn] : [])))}
         />
@@ -162,6 +188,17 @@ async function Rule({ params }: { params: Params }) {
       <EditsOffSchedule ruleId={rule.id} archived={rule.archivedAt !== null} versions={rule.versions} overrides={overrides} />
     </>
   );
+}
+
+/** For an income at a rate: the amounts the forecast works out for coming dates, and the check of each past credit. */
+async function rateDetails(householdId: string, ruleId: string): Promise<{ projected: Map<IsoDate, string>; rows: InterestRow[] | null } | null> {
+  const data = await loadHouseholdForecast(householdId);
+  if (!data.ready) return null;
+  const projected = new Map(
+    data.forecast.occurrences.filter((o) => o.ruleId === ruleId && o.ratePercent !== undefined).map((o) => [o.scheduledOn, fromCents(o.amount)]),
+  );
+  const [check] = await loadInterestChecks(getDb(), householdId, data, ruleId);
+  return { projected, rows: check?.rows ?? null };
 }
 
 function describeVersion(version: StoredVersion, nameOf: NameOf): string {
@@ -191,7 +228,15 @@ function Actions({
   const names = Object.fromEntries([...accounts].map(([accountId, account]) => [accountId, account.name]));
   return (
     <section className="actions">
-      <ChangeFromForm ruleId={rule.id} kind={rule.kind} versions={rule.versions} accounts={choices} names={names} today={today} />
+      <ChangeFromForm
+        ruleId={rule.id}
+        kind={rule.kind}
+        versions={rule.versions}
+        accounts={choices}
+        names={names}
+        today={today}
+        rate={rule.estimateMode === "RATE"}
+      />
       <StopForm ruleId={rule.id} versions={rule.versions} today={today} />
       <RuleDetailsForm
         ruleId={rule.id}
@@ -211,16 +256,22 @@ function Actions({
 /** Where the amount for coming dates comes from, and what the real payments say about it. */
 function Estimate({
   ruleId,
+  kind,
   archived,
   mode,
+  ratePercent,
+  accountName,
   planned,
   typical,
   payments,
   spread,
 }: {
   ruleId: string;
+  kind: "INCOME" | "BILL";
   archived: boolean;
-  mode: "FIXED" | "VARIES";
+  mode: "FIXED" | "VARIES" | "RATE";
+  ratePercent: string | null;
+  accountName: string | null;
   planned: string;
   typical: Typical | null;
   payments: number;
@@ -236,7 +287,13 @@ function Estimate({
   return (
     <section aria-labelledby="estimate-heading">
       <h2 id="estimate-heading">Estimate</h2>
-      {mode === "VARIES" ? (
+      {mode === "RATE" ? (
+        <p>
+          <span className="chip chip-ok">Rate</span> Coming dates use interest at {ratePercent ?? "?"}%
+          {ratePercent && <> ({apyPercent(ratePercent)}% APY)</>} on {accountName ?? "its account"}&apos;s projected balance. The amount you
+          typed, {plan}, is used where no balance is known.
+        </p>
+      ) : mode === "VARIES" ? (
         <p>
           <span className="chip chip-ok">Varies</span>{" "}
           {typical ? (
@@ -259,7 +316,7 @@ function Estimate({
         </p>
       )}
       {spread && <PaymentSpread distribution={spread} estimate={typical?.cents ?? null} />}
-      {!archived && <EstimateModeForm ruleId={ruleId} mode={mode} />}
+      {!archived && <EstimateModeForm ruleId={ruleId} kind={kind} mode={mode} ratePercent={ratePercent} />}
     </section>
   );
 }
@@ -370,6 +427,7 @@ function NextOccurrences({
   overrides,
   nameOf,
   typical,
+  projected,
   statements,
   paid,
 }: {
@@ -380,6 +438,8 @@ function NextOccurrences({
   nameOf: NameOf;
   /** Set for a rule that varies: the amount coming dates use unless one is confirmed. */
   typical: Typical | null;
+  /** Set for interest at a rate: what the forecast works out for each coming date it reaches. */
+  projected?: ReadonlyMap<IsoDate, string>;
   /** Dates a posted card statement fills in. */
   statements: ReadonlyMap<IsoDate, RuleStatement>;
   /** Due dates the bank already shows paid. */
@@ -413,7 +473,7 @@ function NextOccurrences({
             {upcoming.map(({ date, version }) => {
               const edit = edits.get(date);
               const statement = edit?.confirmedAmount ? undefined : statements.get(date);
-              const amount = edit?.confirmedAmount ?? statement?.amount ?? (typical ? fromCents(typical.cents) : version.amount);
+              const amount = edit?.confirmedAmount ?? statement?.amount ?? projected?.get(date) ?? (typical ? fromCents(typical.cents) : version.amount);
               const shares = splitAmount(toCents(amount), version.allocations)
                 .map((share) => `${nameOf(share.accountId)} ${formatMoney(fromCents(share.cents), "USD")}`)
                 .join(" · ");

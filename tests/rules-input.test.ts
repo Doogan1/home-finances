@@ -121,3 +121,24 @@ describe("the other bodies", () => {
     expect(stopInput.safeParse({ on: "2027-13-01" }).success).toBe(false);
   });
 });
+
+describe("interest rates", () => {
+  const change = { from: "2026-12-01", amount: "25", allocations: [{ accountId: SAVINGS, mode: "REMAINDER" }] };
+
+  it("takes a rate above 0, up to 25, with up to 4 decimals", () => {
+    expect(updateRuleInput.parse({ ratePercent: " 3.15 " })).toEqual({ ratePercent: "3.15" });
+    expect(updateRuleInput.parse({ estimateMode: "RATE", ratePercent: "0.0001" })).toEqual({ estimateMode: "RATE", ratePercent: "0.0001" });
+    expect(updateRuleInput.parse({ ratePercent: "25" })).toEqual({ ratePercent: "25" });
+    for (const bad of ["0", "0.0000", "25.0001", "3.12345", "-1", "abc", "100"]) {
+      expect(updateRuleInput.safeParse({ ratePercent: bad }).success, bad).toBe(false);
+    }
+  });
+
+  it("carries a rate on Change from and Edit this version only when one is sent", () => {
+    expect(changeFromInput.parse({ ...change, ratePercent: "2.5" }).ratePercent).toBe("2.5");
+    expect("ratePercent" in changeFromInput.parse(change)).toBe(false);
+    const edit = { amount: "25", schedule: { recurrence: "MONTHLY", interval: 1, anchorDate: "2026-12-03", dayOfMonth: 3 }, allocations: change.allocations };
+    expect(editVersionInput.parse({ ...edit, ratePercent: "2.5" }).ratePercent).toBe("2.5");
+    expect("ratePercent" in editVersionInput.parse(edit)).toBe(false);
+  });
+});

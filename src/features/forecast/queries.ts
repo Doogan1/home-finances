@@ -50,13 +50,14 @@ export async function loadForecastInput(
     listPayments(db, householdId, options),
     listCardStatements(db, householdId, options),
   ]);
-  const forecastRules = matchRules(rules, payments, options.today, statements).map(({ id, name, kind, versions, typical, statements: filled }) => ({
+  const forecastRules = matchRules(rules, payments, options.today, statements).map(({ id, name, kind, versions, typical, statements: filled, rate }) => ({
     id,
     name,
     kind,
     versions,
     ...(typical ? { typical } : {}),
     ...(filled ? { statements: filled } : {}),
+    ...(rate ? { rate } : {}),
   }));
   const overrides = layerPayments(
     forecastRules,

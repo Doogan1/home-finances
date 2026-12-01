@@ -19,6 +19,7 @@ import { accountLookup, listOverrides } from "@/features/rules/queries";
 import { formatIsoDate } from "@/features/rules/summary";
 import { requireHouseholdOrRedirect } from "@/lib/auth/household";
 import { parseIsoDate } from "@/lib/calendar-date";
+import { fromCents } from "@/lib/cents";
 import { getDb } from "@/lib/db";
 
 export const metadata: Metadata = { title: "Occurrence · Home Finances" };
@@ -61,7 +62,8 @@ async function Occurrence({ params, searchParams }: { params: Params; searchPara
     date,
   );
   const edit = edits.find((e) => e.scheduledOn === date) ?? null;
-  const occurrence = occurrenceAt(rule, data.input.overrides, date);
+  // The forecast's own when it reaches this date (it works out interest at a rate); otherwise the rule's.
+  const occurrence = data.forecast.occurrences.find((o) => o.ruleId === ruleId && o.scheduledOn === date) ?? occurrenceAt(rule, data.input.overrides, date);
   if (!occurrence && !edit) notFound();
 
   const header = (
@@ -104,7 +106,9 @@ async function Occurrence({ params, searchParams }: { params: Params; searchPara
       </p>
       <p className="lead">
         <span className={occurrence.estimate ? "estimate" : undefined}>{money(occurrence.amount)}</span>
-        {occurrence.estimate
+        {occurrence.estimate && occurrence.ratePercent
+          ? ` (estimate: interest at ${occurrence.ratePercent}% on the projected balance)`
+          : occurrence.estimate
           ? " (estimate)"
           : occurrence.statementDate
             ? ` (card statement of ${formatIsoDate(occurrence.statementDate)})`
@@ -136,6 +140,7 @@ async function Occurrence({ params, searchParams }: { params: Params; searchPara
           scheduledOn={date}
           estimate={
             rule.statements?.find((s) => s.scheduledOn === date)?.amount ??
+            (occurrence.ratePercent ? fromCents(occurrence.amount) : undefined) ??
             (rule.typical && date >= rule.typical.from ? rule.typical.amount : version.amount)
           }
           current={edit && { status: edit.status, confirmedAmount: edit.confirmedAmount, movedTo: edit.movedTo, note: edit.note }}

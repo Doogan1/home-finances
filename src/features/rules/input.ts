@@ -36,6 +36,14 @@ const percent = z
   .max(8)
   .refine((value) => PERCENT.test(value) && toCents(value) > 0n && toCents(value) <= 10000n, "A percentage above 0, up to 100");
 
+const RATE = /^\d{1,2}(\.\d{1,4})?$/;
+/** An annual interest rate in percent: above 0, at most 25, up to 4 decimals. */
+const ratePercent = z
+  .string()
+  .trim()
+  .max(7)
+  .refine((value) => RATE.test(value) && Number(value) > 0 && Number(value) <= 25, "A rate above 0, up to 25");
+
 export const scheduleInput = z
   .discriminatedUnion("recurrence", [
     z.strictObject({ recurrence: z.literal("ONCE"), anchorDate: isoDateField }),
@@ -111,7 +119,10 @@ export const updateRuleInput = z
     notes: optionalText(500).optional(),
     paysAccountId: z.uuid().nullable().optional(),
     // Fixed: the forecast uses the amount typed. Varies: what recent payments typically were.
-    estimateMode: z.enum(["FIXED", "VARIES"]).optional(),
+    // Rate: interest at the latest version's rate on its one account's balance (income only).
+    estimateMode: z.enum(["FIXED", "VARIES", "RATE"]).optional(),
+    // Written onto the latest version.
+    ratePercent: ratePercent.optional(),
     // For a bill that pays a card: which figure of a posted statement it pays.
     statementAmount: z.enum(["BALANCE", "MINIMUM"]).optional(),
   })
@@ -125,6 +136,8 @@ export const changeFromInput = z
     allocations: allocationsInput,
     note: optionalText(200).optional(),
     schedule: scheduleInput.optional(),
+    // Left out: the new version keeps the current rate.
+    ratePercent: ratePercent.nullable().optional(),
   })
   .transform(
     (input): ChangeFrom => ({
@@ -133,6 +146,7 @@ export const changeFromInput = z
       note: input.note ?? null,
       allocations: input.allocations,
       schedule: input.schedule ?? null,
+      ...(input.ratePercent !== undefined ? { ratePercent: input.ratePercent } : {}),
     }),
   );
 export type ChangeFromInput = z.infer<typeof changeFromInput>;
@@ -141,7 +155,7 @@ export const stopInput = z.strictObject({ on: isoDateField });
 export type StopInput = z.infer<typeof stopInput>;
 
 export const editVersionInput = z
-  .strictObject({ ...versionFields, effectiveTo: isoDateField.nullable().optional() })
+  .strictObject({ ...versionFields, effectiveTo: isoDateField.nullable().optional(), ratePercent: ratePercent.nullable().optional() })
   .transform(
     (input): VersionEdit => ({
       ...input.schedule,
@@ -149,6 +163,8 @@ export const editVersionInput = z
       note: input.note ?? null,
       allocations: input.allocations,
       effectiveTo: input.effectiveTo,
+      // Left out: the version keeps its rate.
+      ...(input.ratePercent !== undefined ? { ratePercent: input.ratePercent } : {}),
     }),
   );
 export type EditVersionInput = z.infer<typeof editVersionInput>;

@@ -51,6 +51,12 @@ describe("proposeMatches", () => {
     expect(propose({ ...far, rules: [power({ estimateMode: "VARIES" })] })[0].auto).toBe(true);
   });
 
+  it("links interest at a rate by payee and date whatever the amount", () => {
+    const farOff = { payments: [paidBefore], transactions: [tx({ amount: "400" })] };
+    expect(propose(farOff)[0].auto).toBe(false);
+    expect(propose({ ...farOff, rules: [power({ estimateMode: "RATE", rate: true })] })[0].auto).toBe(true);
+  });
+
   it("ignores the wrong direction, the wrong account and anything more than 10 days from a due date", () => {
     expect(propose({ transactions: [tx({ amount: "-100" })] })).toEqual([]);
     expect(propose({ transactions: [tx({ accountId: "savings" })] })).toEqual([]);

@@ -18,7 +18,7 @@ export const MATCH_WINDOW_DAYS = 10;
 /** Without a known payee or a shared word, only this close a date (and an amount within 1%) is worth asking about. */
 const AMOUNT_ONLY_DAYS = 3;
 
-export type EstimateMode = "FIXED" | "VARIES";
+export type EstimateMode = "FIXED" | "VARIES" | "RATE";
 export type MatchRule = ForecastRule & { estimateMode: EstimateMode };
 export type MatchTransaction = { id: string; accountId: string; date: IsoDate; amount: string; payeeKey: string };
 /** A payment that already exists: it marks its occurrence paid for its account, and teaches the rule its payee. */
@@ -54,8 +54,13 @@ const within = (cents: Cents, expected: Cents, percent: bigint) => {
   return gap * 100n <= expected * percent;
 };
 
-/** Close enough to link without asking: a quarter either way for a fixed amount, half to double for one that varies. */
+/**
+ * Close enough to link without asking: a quarter either way for a fixed amount,
+ * half to double for one that varies. Interest at a rate follows the balance, so
+ * for it the payee, the account and the date decide.
+ */
 function plausible(cents: Cents, expected: Cents, mode: EstimateMode): boolean {
+  if (mode === "RATE") return true;
   if (expected <= 0n) return false;
   return mode === "FIXED" ? within(cents, expected, 25n) : cents * 2n >= expected && cents <= expected * 2n;
 }

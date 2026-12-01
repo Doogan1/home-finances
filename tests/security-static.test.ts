@@ -94,6 +94,7 @@ describe("secrets stay on the server", () => {
       "src/features/forecast/register.ts", // pure: the Register's rows
       "src/features/forecast/calendar.ts", // pure: the Calendar's month grid
       "src/features/forecast/past.ts", // pure: balances before the forecast, from saved balances and transactions
+      "src/features/forecast/interest.ts", // pure: savings interest arithmetic and inferred rates; the engine runs it in the browser too
       "src/features/payments/payee.ts", // pure: a transaction's payee as a stable key
       "src/features/payments/match.ts", // pure: which transactions look like which bills
       "src/features/payments/layer.ts", // pure: payments over occurrence edits, and typical amounts

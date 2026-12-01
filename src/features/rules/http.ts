@@ -30,6 +30,9 @@ const STATUS: Record<RuleErrorCode, number> = {
   confirmed_needs_amount: 400,
   move_out_of_range: 400,
   question_not_found: 409,
+  rate_income_only: 400,
+  rate_needs_rate: 400,
+  rate_needs_one_account: 400,
 };
 
 /** Fixed messages only; internal errors are logged by name, never by content. */

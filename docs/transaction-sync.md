@@ -143,8 +143,9 @@ links posted transactions to bills and income:
 - Nothing is linked for a payee until the person has said **Yes** once for that bill.
   After that, a transaction is linked by itself only when that one bill knows the payee,
   the nearest unpaid due date (within 10 days) is unambiguous, and the amount is plausible
-  (within 25% for a Fixed bill; half to double for one that Varies). Everything else is a
-  question on Home and Transactions.
+  (within 25% for a Fixed bill; half to double for one that Varies; not checked for
+  interest at a Rate, which follows the balance). Everything else is a question on Home
+  and Transactions.
 - **No** and **Undo** are remembered (`MatchDecline`): that pair is not proposed again, and
   that payee is no longer linked to that bill without asking.
 - Deleting a connection's saved history deletes its transactions, and their payments with
@@ -152,6 +153,31 @@ links posted transactions to bills and income:
 
 The rules are in `src/features/payments/match.ts` and are covered by
 `tests/payments-match.test.ts`.
+
+## Savings interest (income at a rate)
+
+An income paid into one account can be set to **Earns interest at a rate** on its page
+(`Rule.estimateMode = RATE`, the rate on each version as `RuleVersion.ratePercent`). The
+rate typed is the bank's *interest rate*, not the APY; the page shows the APY it gives,
+(1 + rate/365)^365 − 1, without storing it. A new rate is a **Change from…**.
+
+- **Forecast** (`src/features/forecast/engine.ts`, `interest.ts`): while walking the
+  account's days, each day's closing balance plus the interest accrued so far earns the
+  rate ÷ 365 (even in leap years). On a credit date the accrued interest, rounded to the
+  cent, is the amount, and the count starts again. A credit covers the days from the
+  previous date up to the day before its own; the days before the forecast's first day
+  count at the starting balance. A confirmed or matched amount wins; a skipped date's
+  interest carries into the next one. The typed amount is used only where there is no
+  balance (and beyond the forecast window).
+- **Inferred rate** (`interestRows`, `loadInterestChecks`): for each matched credit with a
+  due date, the rate that would have produced it on the balances of the days it covers,
+  rebuilt the way the past views rebuild them (saved, or worked back from transactions;
+  a day only carried from an earlier one does not count). The rule page lists up to 12.
+  Home asks "Has the rate changed?" when the latest credit is more than 0.10 percentage
+  points from the stated rate.
+
+Example (made up): $10,000 at 3.65% earns $1.00 a day; a 30-day period credits about
+$30.04 with daily compounding.
 
 ## Private accounts (balance only)
 

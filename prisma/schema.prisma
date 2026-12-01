@@ -325,10 +325,12 @@ enum StatementAmount {
 }
 
 // Where a rule's estimate for future dates comes from: the amount the person
-// typed (FIXED), or what its recent payments typically were (VARIES).
+// typed (FIXED), what its recent payments typically were (VARIES), or interest
+// at its version's rate on the account's balance (RATE, income only).
 enum EstimateMode {
   FIXED
   VARIES
+  RATE
 }
 
 enum PaymentSource {
@@ -387,6 +389,9 @@ model RuleVersion {
   dayOfMonth    Int?
   secondDay     Int?
   note          String?
+  // Annual interest rate in percent ("3.15"), for a rule whose estimate mode is
+  // RATE: each day earns this ÷ 365 on the balance, compounding. Null otherwise.
+  ratePercent   Decimal?   @db.Decimal(7, 4)
   createdAt     DateTime   @default(now())
 
   rule        Rule         @relation(fields: [ruleId], references: [id], onDelete: Cascade)

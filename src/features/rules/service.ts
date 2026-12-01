@@ -4,6 +4,7 @@ import { HAND_MANAGED, isHandManaged } from "@/features/accounts/linking";
 import { parseIsoDate, type IsoDate } from "@/lib/calendar-date";
 import type { ChangeFromInput, CreateRuleInput, EditVersionInput, StopInput, UpdateRuleInput } from "./input";
 import { toStoredVersion, versionInclude } from "./queries";
+import { latestVersion } from "./summary";
 import type { AllocationLike } from "./splits";
 import {
   allocationProblem,
@@ -76,7 +77,16 @@ function versionColumns(draft: VersionDraft) {
     dayOfMonth: draft.dayOfMonth,
     secondDay: draft.secondDay,
     note: draft.note,
+    // Undefined leaves the column as it is.
+    ratePercent: draft.ratePercent,
   };
+}
+
+/** A Rate rule's version needs a rate and exactly one account (the one whose balance earns it). */
+function checkRateVersion(mode: string, version: { ratePercent?: string | null; allocations: readonly AllocationLike[] }) {
+  if (mode !== "RATE") return;
+  if (!version.ratePercent) throw new RuleInputError("rate_needs_rate");
+  if (version.allocations.length !== 1 || version.allocations[0].mode !== "REMAINDER") throw new RuleInputError("rate_needs_one_account");
 }
 
 const allocationRows = (allocations: AllocationLike[]) =>
@@ -88,7 +98,7 @@ export async function lockRule(tx: Tx, householdId: string, ruleId: string) {
   const rule = await tx.rule.findFirst({ where: { id: ruleId, householdId }, include: { versions: versionInclude } });
   if (!rule) throw new RuleInputError("rule_not_found");
   if (rule.archivedAt) throw new RuleInputError("rule_archived");
-  return { kind: rule.kind, versions: rule.versions.map(toStoredVersion) };
+  return { kind: rule.kind, estimateMode: rule.estimateMode, versions: rule.versions.map(toStoredVersion) };
 }
 
 export async function createRule(db: PrismaClient, householdId: string, input: CreateRuleInput) {
@@ -126,6 +136,12 @@ export async function updateRule(db: PrismaClient, householdId: string, ruleId: 
   await db.$transaction(async (tx) => {
     const rule = await lockRule(tx, householdId, ruleId);
     if (input.paysAccountId !== undefined) await checkPaysAccount(tx, householdId, rule.kind, input.paysAccountId);
+    const latest = latestVersion(rule.versions);
+    if (input.estimateMode === "RATE") {
+      if (rule.kind !== "INCOME") throw new RuleInputError("rate_income_only");
+      checkRateVersion("RATE", { ...latest, ratePercent: input.ratePercent ?? latest.ratePercent });
+    }
+    if (input.ratePercent !== undefined) await tx.ruleVersion.update({ where: { id: latest.id }, data: { ratePercent: input.ratePercent } });
     await tx.rule.update({
       where: { id: ruleId },
       data: {
@@ -151,6 +167,7 @@ export async function changeRuleFromIn(tx: Tx, householdId: string, ruleId: stri
   if (!plan.ok) throw new RuleInputError(plan.code);
   const { endVersionId, endOn, next } = plan.value;
   await checkAllocations(tx, householdId, rule.kind, next.amount, next.allocations);
+  checkRateVersion(rule.estimateMode, next);
   // End the old version first: the new one may not overlap it, even for a moment.
   await tx.ruleVersion.update({ where: { id: endVersionId }, data: { effectiveTo: dateOf(endOn) } });
   const created = await tx.ruleVersion.create({
@@ -187,6 +204,8 @@ export async function editRuleVersion(
     const plan = planEdit(rule.versions, versionId, input);
     if (!plan.ok) throw new RuleInputError(plan.code);
     await checkAllocations(tx, householdId, rule.kind, input.amount, input.allocations);
+    const stored = rule.versions.find((v) => v.id === versionId);
+    checkRateVersion(rule.estimateMode, { ratePercent: input.ratePercent === undefined ? stored?.ratePercent : input.ratePercent, allocations: input.allocations });
     await tx.allocation.deleteMany({ where: { ruleVersionId: versionId } });
     await tx.ruleVersion.update({
       where: { id: versionId },

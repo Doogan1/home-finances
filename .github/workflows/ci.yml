@@ -91,6 +91,10 @@ jobs:
       - run: npx prisma generate
       # A .env of freshly generated throwaway secrets, for this run only.
       - run: npm run setup:env
+      # The dev container runs as `node` (uid 1000), the runner as another user. Its
+      # bind-mounted checkout must be writable to it: `prisma generate` replaces
+      # src/generated, and next dev writes next-env.d.ts. A throwaway runner only.
+      - run: chmod -R a+rwX .
       - run: docker compose up -d --build --wait --wait-timeout 300
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
@@ -120,6 +124,10 @@ jobs:
       - run: npm ci
       - run: npx prisma generate
       - run: npm run setup:env
+      # The dev container runs as `node` (uid 1000), the runner as another user. Its
+      # bind-mounted checkout must be writable to it: `prisma generate` replaces
+      # src/generated, and next dev writes next-env.d.ts. A throwaway runner only.
+      - run: chmod -R a+rwX .
       # The image check's browser tests create their user through the dev app container.
       - run: docker compose up -d --build --wait --wait-timeout 300
       - run: npx playwright install --with-deps chromium

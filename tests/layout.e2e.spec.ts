@@ -12,6 +12,7 @@ const PAGES = [
   "/accounts/did-it-clear",
   "/connections",
   "/transactions",
+  "/people",
 ];
 
 test.describe("on a phone", () => {
@@ -55,7 +56,7 @@ test("on a desktop the sidebar shows every page and Sign out", async ({ page }) 
   await page.goto("/accounts/balances");
   const nav = page.getByRole("navigation", { name: "Main" });
   await expect(nav.getByRole("link")).toHaveText(
-    ["Home", "Register", "Calendar", "Bills & income", "Accounts", "Transactions", "Connections", "Update balances"],
+    ["Home", "Register", "Calendar", "Bills & income", "Accounts", "Transactions", "Connections", "Update balances", "People"],
     { useInnerText: true },
   );
   // The more exact page is the marked one, not Accounts above it.

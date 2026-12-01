@@ -421,6 +421,13 @@ body:has(.main-nav) {
   }
 }
 
+.nav-signed-in {
+  margin: 0;
+  padding: var(--s2) var(--s3) 0;
+  font-size: var(--t-sm);
+  overflow-wrap: anywhere;
+}
+
 /* ---------- Buttons and links that act ---------- */
 
 button,
@@ -852,6 +859,17 @@ input[type="radio"] {
 
 .chip-muted {
   color: var(--muted);
+}
+
+/* A row of chips on its own line, wrapping on narrow screens. */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s2);
+}
+
+.chips .chip {
+  margin-left: 0;
 }
 
 .notice {
@@ -1700,6 +1718,14 @@ p.notice-warn {
 }
 
 .sign-in button {
+  width: 100%;
+}
+
+.sign-in-provider {
+  margin-top: var(--s5);
+}
+
+.sign-in-provider .button {
   width: 100%;
 }
 

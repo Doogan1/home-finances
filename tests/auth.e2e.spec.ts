@@ -43,6 +43,23 @@ test("direct requests without a session get nothing", async ({ request }) => {
   expect(crossOrigin.headers()["set-cookie"]).toBeUndefined();
 });
 
+test("a sign-in through the issuer that comes back unlinked says so in plain words", async ({ page }) => {
+  await page.goto("/login?error=signup_disabled");
+
+  await expect(page.locator("main").getByRole("alert")).toHaveText(
+    "Your Tailscale account isn't set up for Home Finances. Ask the person who runs it to link it.",
+  );
+  // The development stack has no OIDC issuer, so there is nothing to retry with.
+  await expect(page.getByRole("link", { name: /^Sign in with/ })).toHaveCount(0);
+  await expect(page.getByLabel("Email")).toBeVisible();
+});
+
+test("the login page shows no message without an error", async ({ page }) => {
+  await page.goto("/login");
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  await expect(page.locator("main").getByRole("alert")).toHaveCount(0);
+});
+
 test("a wrong password shows one generic error and signs nobody in", async ({ page }) => {
   await page.goto("/login");
   await page.getByLabel("Email").fill(email());
@@ -60,7 +77,7 @@ test("sign in, stay signed in across a reload, then sign out and lose access", a
   await page.getByRole("button", { name: "Sign in" }).click();
 
   await expect(page).toHaveURL(/\/$/);
-  await expect(page.getByText("E2E Tester")).toBeVisible();
+  await expect(page.getByRole("main").getByText("E2E Tester")).toBeVisible();
   await expect(page.getByText(/E2E test household/)).toBeVisible();
 
   // The session cookie is HttpOnly (invisible to page scripts) and not Secure
@@ -71,7 +88,7 @@ test("sign in, stay signed in across a reload, then sign out and lose access", a
   expect(await page.evaluate(() => document.cookie)).not.toContain("session_token");
 
   await page.reload();
-  await expect(page.getByText("E2E Tester")).toBeVisible();
+  await expect(page.getByRole("main").getByText("E2E Tester")).toBeVisible();
 
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/login$/);

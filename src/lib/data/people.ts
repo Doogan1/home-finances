@@ -27,7 +27,11 @@ export async function listPeople(db: PrismaClient, householdId: string): Promise
           id: true,
           name: true,
           email: true,
-          authAccounts: { select: { providerId: true, accountId: true, password: true } },
+          // Counted in the database, so the password hash is never loaded.
+          _count: {
+            select: { authAccounts: { where: { providerId: CREDENTIAL_PROVIDER_ID, password: { not: null } } } },
+          },
+          authAccounts: { where: { providerId: OIDC_PROVIDER_ID }, select: { accountId: true }, take: 1 },
         },
       },
     },
@@ -37,7 +41,7 @@ export async function listPeople(db: PrismaClient, householdId: string): Promise
     name: user.name,
     email: user.email,
     role,
-    hasPassword: user.authAccounts.some((a) => a.providerId === CREDENTIAL_PROVIDER_ID && a.password !== null),
-    login: user.authAccounts.find((a) => a.providerId === OIDC_PROVIDER_ID)?.accountId ?? null,
+    hasPassword: user._count.authAccounts > 0,
+    login: user.authAccounts[0]?.accountId ?? null,
   }));
 }

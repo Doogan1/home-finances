@@ -17,6 +17,10 @@ type Deps = {
  * tailnet user and redirects straight back to /api/auth/callback/oidc, which
  * sets the session and lands on `next`.
  *
+ * A browser that signed out (the manual sign-in cookie) is sent to the login
+ * page instead, unless `retry=1` comes from a same-origin navigation: the
+ * login page's "Sign in with ..." link.
+ *
  * Every outcome is a redirect: the proxy sends people here before any page
  * renders, so there is nothing to show. Failures go to the login page, which
  * never starts a sign-in by itself, so a broken issuer cannot cause a loop.
@@ -29,11 +33,16 @@ export async function startAutoSignIn({ auth, appUrl }: Deps, request: Request):
 
   const url = new URL(request.url);
   const headers = new Headers();
-  // The "Sign in with ..." button on the login page: the person chose to sign
-  // in through the issuer again, so stop treating this browser as signed out.
-  if (url.searchParams.get("retry") === "1") {
+  if (url.searchParams.get("retry") === "1" && isSameOriginNavigation(request)) {
+    // The "Sign in with ..." link on the login page: the person chose to sign
+    // in through the issuer again, so stop treating this browser as signed out.
     const secure = shouldUseSecureCookies(appUrl) ? "; Secure" : "";
     headers.append("set-cookie", `${MANUAL_SIGNIN_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${secure}`);
+  } else if (hasCookie(request, MANUAL_SIGNIN_COOKIE)) {
+    // This browser signed out. Only the person, from our own login page, may
+    // undo that; a link on another site carrying retry=1 must not sign their
+    // tailnet user back in behind their back.
+    return redirect(new URL("/login", appUrl).toString());
   }
 
   try {
@@ -63,6 +72,22 @@ export async function startAutoSignIn({ auth, appUrl }: Deps, request: Request):
     // internals, so it is not passed on.
     return unavailable(appUrl, headers);
   }
+}
+
+/**
+ * A navigation the browser itself says came from this site (a link on our
+ * login page: `same-origin`) or from the person (typed or bookmarked: `none`).
+ * Browsers set Sec-Fetch-Site and pages cannot forge it. Absent means an old
+ * browser or a non-browser client; neither gets to clear the signed-out marker.
+ */
+function isSameOriginNavigation(request: Request): boolean {
+  const site = request.headers.get("sec-fetch-site");
+  return site === "same-origin" || site === "none";
+}
+
+function hasCookie(request: Request, name: string): boolean {
+  const cookie = request.headers.get("cookie") ?? "";
+  return cookie.split(";").some((part) => part.trim().startsWith(`${name}=`));
 }
 
 function unavailable(appUrl: string, headers: Headers): Response {

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from "vitest";
 import type { PrismaClient } from "@/generated/prisma/client";
+import { signInMessage } from "@/app/login/sign-in-messages";
 import { createAuth, type Auth } from "@/lib/auth/auth";
 import { startAutoSignIn } from "@/lib/auth/auto-sign-in";
 import { resolveHousehold } from "@/lib/auth/household";
@@ -167,6 +168,7 @@ describe("signing in through the OIDC issuer", () => {
     const { response } = await signInWithIssuer("partner@example.test");
 
     expect(expectErrorRedirect(response)).toBe("account_not_linked");
+    expect(signInMessage("account_not_linked", "Tailscale")).toMatch(/isn't set up/);
     expect(await owner.session.count()).toBe(0);
     expect(await owner.authAccount.count()).toBe(accountsBefore);
   });
@@ -178,6 +180,7 @@ describe("signing in through the OIDC issuer", () => {
     const { response } = await signInWithIssuer("stranger@example.test");
 
     expect(expectErrorRedirect(response)).toBe("signup_disabled");
+    expect(signInMessage("signup_disabled", "Tailscale")).toMatch(/isn't set up/);
     expect(await owner.user.count()).toBe(usersBefore);
     expect(await owner.session.count()).toBe(0);
   });
@@ -191,7 +194,8 @@ describe("signing in through the OIDC issuer", () => {
 
     const { response } = await signInWithIssuer("stranger@example.test");
 
-    expectErrorRedirect(response);
+    // Not linked under the login, so it reads as "not set up" on the login page.
+    expect(signInMessage(expectErrorRedirect(response), "Tailscale")).toMatch(/isn't set up/);
     expect(await owner.session.count()).toBe(0);
   });
 
@@ -308,10 +312,13 @@ function setCookieFor(response: Response, name: string): string | undefined {
   return response.headers.getSetCookie().find((c) => c.startsWith(`${name}=`));
 }
 
-function autoSignIn(target: Auth | null, query: string, cookie = ""): Promise<Response> {
+function autoSignIn(target: Auth | null, query: string, cookie = "", fetchSite?: string): Promise<Response> {
+  const headers: Record<string, string> = {};
+  if (cookie) headers.cookie = cookie;
+  if (fetchSite) headers["sec-fetch-site"] = fetchSite;
   return startAutoSignIn(
     { auth: target, appUrl: BASE_URL },
-    new Request(`${BASE_URL}/api/sign-in/auto${query}`, { headers: cookie ? { cookie } : {} }),
+    new Request(`${BASE_URL}/api/sign-in/auto${query}`, { headers }),
   );
 }
 
@@ -355,13 +362,45 @@ describe("automatic sign-in", () => {
     expect(callback.headers.get("location")).toBe("/");
   });
 
-  it("clears the signed-out marker only when asked to retry", async () => {
-    const plain = await autoSignIn(auth, "?next=/", `${MANUAL_SIGNIN_COOKIE}=1`);
-    expect(setCookieFor(plain, MANUAL_SIGNIN_COOKIE)).toBeUndefined();
+  it.each(["same-origin", "none"])(
+    "clears the signed-out marker and starts sign-in on a retry from %s",
+    async (fetchSite) => {
+      const retry = await autoSignIn(auth, "?next=/&retry=1", `${MANUAL_SIGNIN_COOKIE}=1`, fetchSite);
 
-    const retry = await autoSignIn(auth, "?next=/&retry=1", `${MANUAL_SIGNIN_COOKIE}=1`);
+      expect(retry.status).toBe(302);
+      expect(retry.headers.get("location")!.startsWith(`${issuer.issuer}/authorize?`)).toBe(true);
+      expect(setCookieFor(retry, MANUAL_SIGNIN_COOKIE)).toMatch(/Max-Age=0/i);
+    },
+  );
+
+  it("does not start sign-in for a signed-out browser that did not ask to retry", async () => {
+    const plain = await autoSignIn(auth, "?next=/", `${MANUAL_SIGNIN_COOKIE}=1`, "same-origin");
+
+    expect(plain.status).toBe(302);
+    expect(plain.headers.get("location")).toBe(`${BASE_URL}/login`);
+    expect(setCookieFor(plain, MANUAL_SIGNIN_COOKIE)).toBeUndefined();
+  });
+
+  // A link on another site must not undo signing out: it could sign the
+  // browser's tailnet user back in behind their back (login CSRF).
+  it.each([["cross-site"], ["same-site"], [undefined]])(
+    "ignores a retry arriving %s, leaving a signed-out browser signed out",
+    async (fetchSite) => {
+      const retry = await autoSignIn(auth, "?next=/&retry=1", `${MANUAL_SIGNIN_COOKIE}=1`, fetchSite);
+
+      expect(retry.status).toBe(302);
+      expect(retry.headers.get("location")).toBe(`${BASE_URL}/login`);
+      expect(setCookieFor(retry, MANUAL_SIGNIN_COOKIE)).toBeUndefined();
+      expect(retry.headers.getSetCookie().join("\n")).not.toMatch(/state=/);
+    },
+  );
+
+  it("treats a cross-site retry like a plain visit when the browser is not signed out", async () => {
+    const retry = await autoSignIn(auth, "?next=/&retry=1", "", "cross-site");
+
     expect(retry.status).toBe(302);
-    expect(setCookieFor(retry, MANUAL_SIGNIN_COOKIE)).toMatch(/Max-Age=0/i);
+    expect(retry.headers.get("location")!.startsWith(`${issuer.issuer}/authorize?`)).toBe(true);
+    expect(setCookieFor(retry, MANUAL_SIGNIN_COOKIE)).toBeUndefined();
   });
 
   it("sends the visitor to the login page when the issuer cannot be reached", async () => {

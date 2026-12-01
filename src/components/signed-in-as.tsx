@@ -1,21 +1,19 @@
-import { requireHousehold, UnauthorizedError } from "@/lib/auth/household";
-import { getDb } from "@/lib/db";
+"use client";
+
+import { authClient } from "@/lib/auth/client";
 
 /**
  * "Signed in as {name}" for the More panel, so people sharing a device can see
- * whose session it is. A Server Component rendered by the root layout, so it
- * also runs for the login page and anonymous visitors: there it shows nothing
- * rather than redirecting. Only the name is loaded.
+ * whose session it is. Filled in by the browser from Better Auth's session
+ * endpoint (/api/auth/get-session, never cached), not on the server: the root
+ * layout must not read the request, or every page, the login page included,
+ * stops being fully prerendered (and a login form posted before hydration then
+ * comes back as a bare RSC payload). Shows nothing while loading or when
+ * signed out. Display only; pages still authorize on the server.
  */
-export async function SignedInAs() {
-  let userId: string;
-  try {
-    ({ userId } = await requireHousehold());
-  } catch (error) {
-    if (error instanceof UnauthorizedError) return null;
-    throw error;
-  }
-  const user = await getDb().user.findUnique({ where: { id: userId }, select: { name: true } });
-  if (!user) return null;
-  return <p className="nav-signed-in muted">Signed in as {user.name}</p>;
+export function SignedInAs() {
+  const { data } = authClient.useSession();
+  const name = data?.user.name;
+  if (!name) return null;
+  return <p className="nav-signed-in muted">Signed in as {name}</p>;
 }

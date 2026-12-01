@@ -110,6 +110,11 @@ describe("secrets stay on the server", () => {
       "src/features/import/report.ts", // pure: the importer's printout
       "src/features/plaid/types.ts", // types and error classes only
       "src/features/plaid/format.ts", // pure display helpers
+      "src/features/spending/categories.ts", // pure: the category taxonomy and labels; the category form shares it
+      "src/features/spending/classify.ts", // pure: a transaction's category and whether it counts
+      "src/features/spending/period.ts", // pure: months and the Spending page's address
+      "src/features/spending/report.ts", // pure: the month's figures from transactions
+      "src/features/spending/chart.ts", // pure: donut and trend geometry
     ]);
     const mustBeMarked = sourceFiles.filter((f) => {
       const r = rel(f);
@@ -214,7 +219,7 @@ describe("logging cannot leak", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("the only logging in the app is in the six reviewed places", () => {
+  it("the only logging in the app is in the seven reviewed places", () => {
     const loggers = sourceFiles.filter((f) => /console\.(log|info|warn|error|debug)\(/.test(read(f))).map(rel);
 
     expect(loggers).toEqual([
@@ -224,6 +229,7 @@ describe("logging cannot leak", () => {
       "src/features/plaid/http.ts",
       "src/features/plaid/sync.ts",
       "src/features/rules/http.ts",
+      "src/features/spending/http.ts",
     ]);
   });
 });

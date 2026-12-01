@@ -18,6 +18,7 @@ const PRIMARY: readonly Item[] = [
 const SECONDARY: readonly Item[] = [
   { href: "/accounts", label: "Accounts", icon: "accounts" },
   { href: "/transactions", label: "Transactions", icon: "transactions" },
+  { href: "/spending", label: "Spending", icon: "spending" },
   { href: "/connections", label: "Connections", icon: "connections" },
   { href: "/accounts/balances", label: "Update balances", icon: "balances" },
 ];

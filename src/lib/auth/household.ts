@@ -22,12 +22,23 @@ export type HouseholdContext = {
   householdId: string;
   /** The browser session making this request; used to bind one-time flows (Plaid Link) to it. */
   sessionId: string;
+  /** What this person may do in the household; see `assertOwner`. */
+  role: MemberRole;
 };
+
+export type MemberRole = "OWNER" | "MEMBER";
 
 export class UnauthorizedError extends Error {
   constructor() {
     super("Not signed in");
     this.name = "UnauthorizedError";
+  }
+}
+
+export class ForbiddenError extends Error {
+  constructor() {
+    super("Not allowed");
+    this.name = "ForbiddenError";
   }
 }
 
@@ -45,11 +56,16 @@ export async function resolveHousehold(
   const membership = await db.membership.findFirst({
     where: { userId: session.user.id },
     orderBy: { createdAt: "asc" },
-    select: { householdId: true },
+    select: { householdId: true, role: true },
   });
   if (!membership) return null;
 
-  return { userId: session.user.id, householdId: membership.householdId, sessionId: session.session.id };
+  return {
+    userId: session.user.id,
+    householdId: membership.householdId,
+    sessionId: session.session.id,
+    role: membership.role,
+  };
 }
 
 /** For server code serving the current request. Throws if not signed in. */
@@ -62,6 +78,17 @@ export async function requireHousehold(): Promise<HouseholdContext> {
   const context = await resolveHousehold({ auth: getAuth(), db: getDb() }, requestHeaders);
   if (!context) throw new UnauthorizedError();
   return context;
+}
+
+/** Pure core of `requireOwner`: members are refused. */
+export function assertOwner(context: HouseholdContext): HouseholdContext {
+  if (context.role !== "OWNER") throw new ForbiddenError();
+  return context;
+}
+
+/** Where people management checks who may do it: only the household owner. */
+export async function requireOwner(): Promise<HouseholdContext> {
+  return assertOwner(await requireHousehold());
 }
 
 /** For pages and layouts: send anonymous visitors to the login page. */

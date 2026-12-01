@@ -227,7 +227,7 @@ describe("authorization of requests", () => {
       new Headers({ cookie, "x-household-id": randomUUID() }),
     );
 
-    expect(resolved).toEqual({ userId, householdId, sessionId: expect.any(String) });
+    expect(resolved).toEqual({ userId, householdId, sessionId: expect.any(String), role: "OWNER" });
   });
 
   it("denies an expired session", async () => {
@@ -331,11 +331,13 @@ describe("cross-household isolation", () => {
       userId: a.userId,
       householdId: a.householdId,
       sessionId: expect.any(String),
+      role: "OWNER",
     });
     expect(await resolveHousehold({ auth, db: app }, new Headers({ cookie: sessionB.cookie }))).toEqual({
       userId: b.userId,
       householdId: b.householdId,
       sessionId: expect.any(String),
+      role: "OWNER",
     });
   });
 });

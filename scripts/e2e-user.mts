@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient, type ItemStatus } from "@/generated/prisma/client";
+import { primaryOf } from "@/features/spending/categories";
 import { createHouseholdWithOwner } from "./lib/users.mjs";
 
 /**
@@ -17,6 +18,9 @@ import { createHouseholdWithOwner } from "./lib/users.mjs";
  *                                                               prints {"accountId"} as JSON
  *   tsx scripts/e2e-user.mts seed-statement <email> <today> -> a card with a bank attached and a posted
  *                                                               statement; prints {"cardId","spendId"} as JSON
+ *   tsx scripts/e2e-user.mts seed-spending <email> <YYYY-MM> -> two cards, a checking account and a private one,
+ *                                                               with categorized transactions that month and the
+ *                                                               month before; prints {"blueId","greenId","checkingId"}
  *
  * The password is random per run and exists only in the test process.
  */
@@ -300,6 +304,73 @@ async function main() {
         data: { accountId: card.id, statementDate: day(-5), balance: "412.50", minimum: "35.00", dueDate: day(20), currency: "USD", observedAt: new Date() },
       });
       console.log(JSON.stringify({ cardId: card.id, spendId: spend.id }));
+    } else if (command === "seed-spending" && argument && EMAIL_PATTERN.test(argument) && extra && /^\d{4}-(0[1-9]|1[0-2])$/.test(extra)) {
+      const user = await db.user.findUniqueOrThrow({
+        where: { email: argument },
+        include: { memberships: { include: { household: true } } },
+      });
+      const household = user.memberships.map((m) => m.household).find((h) => h.name.startsWith(HOUSEHOLD_PREFIX));
+      if (!household) throw new Error("Refusing to seed a household that is not an E2E household");
+
+      // Two cards and a checking account at one bank, plus a private account,
+      // with a month of categorized spending (and some of the month before).
+      // Card payments, a transfer and a paycheck are there to be left out.
+      // Every name and figure is made up.
+      const item = await db.plaidItem.create({
+        data: {
+          householdId: household.id,
+          environment: "SANDBOX",
+          plaidItemId: `item_e2e_spending_${randomBytes(4).toString("hex")}`,
+          accessTokenCiphertext: SENTINEL_CIPHERTEXT,
+          institutionName: "E2E Spending Bank",
+          status: "ACTIVE",
+        },
+      });
+      const account = (externalAccountId: string, name: string, mask: string, type: string, subtype: string, transactionsPrivate = false) =>
+        db.account.create({
+          data: { householdId: household.id, plaidItemId: item.id, externalAccountId, name, mask, type, subtype, currency: "USD", transactionsPrivate },
+        });
+      const blue = await account("acct_e2e_blue", "E2E Blue Card", "1212", "credit", "credit card");
+      const green = await account("acct_e2e_green", "E2E Green Card", "3434", "credit", "credit card");
+      const checking = await account("acct_e2e_spend_checking", "E2E Spend Checking", "5656", "depository", "checking");
+      await account("acct_e2e_private", "E2E Private Checking", "7878", "depository", "checking", true);
+
+      const [year, month] = extra.split("-").map(Number);
+      const previous = month === 1 ? `${year - 1}-12` : `${year}-${String(month - 1).padStart(2, "0")}`;
+      const rows: [string, string, number, string, string, string][] = [
+        [blue.id, extra, 3, "120.00", "E2E Corner Market", "FOOD_AND_DRINK_GROCERIES"],
+        [green.id, extra, 5, "80.00", "E2E Corner Market", "FOOD_AND_DRINK_GROCERIES"],
+        [blue.id, extra, 7, "-20.00", "E2E Corner Market", "FOOD_AND_DRINK_GROCERIES"],
+        [green.id, extra, 9, "45.00", "E2E Noodle Bar", "FOOD_AND_DRINK_RESTAURANT"],
+        [blue.id, extra, 12, "200.00", "E2E Big Box", "GENERAL_MERCHANDISE_SUPERSTORES"],
+        [checking.id, extra, 14, "300.00", "E2E Blue Card Payment", "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT"],
+        [blue.id, extra, 14, "-300.00", "E2E Payment Thank You", "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT"],
+        [checking.id, extra, 15, "500.00", "E2E To Savings", "TRANSFER_OUT_SAVINGS"],
+        [checking.id, extra, 15, "-2000.00", "E2E Payroll", "INCOME_SALARY"],
+        [green.id, extra, 18, "35.00", "E2E Fuel Stop", "FOOD_AND_DRINK_GROCERIES"],
+        [checking.id, extra, 20, "1200.00", "E2E Home Loan", "LOAN_PAYMENTS_MORTGAGE_PAYMENT"],
+        [blue.id, previous, 10, "150.00", "E2E Corner Market", "FOOD_AND_DRINK_GROCERIES"],
+        [green.id, previous, 11, "30.00", "E2E Noodle Bar", "FOOD_AND_DRINK_RESTAURANT"],
+      ];
+      let serial = 0;
+      for (const [accountId, inMonth, day, amount, merchantName, detailed] of rows) {
+        await db.transaction.create({
+          data: {
+            accountId,
+            plaidItemId: item.id,
+            providerTransactionId: `txn_e2e_spending_${++serial}`,
+            amount,
+            currency: "USD",
+            date: new Date(`${inMonth}-${String(day).padStart(2, "0")}T00:00:00.000Z`),
+            description: merchantName.toUpperCase(),
+            merchantName,
+            categoryPrimary: primaryOf(detailed),
+            categoryDetailed: detailed,
+            categoryConfidence: "HIGH",
+          },
+        });
+      }
+      console.log(JSON.stringify({ blueId: blue.id, greenId: green.id, checkingId: checking.id }));
     } else if (command === "delete" && argument && EMAIL_PATTERN.test(argument)) {
       const user = await db.user.findUnique({
         where: { email: argument },
@@ -325,7 +396,7 @@ async function main() {
       await db.plaidItem.deleteMany({ where: { householdId: { in: householdIds } } });
       await db.household.deleteMany({ where: { id: { in: householdIds } } });
     } else {
-      throw new Error("Usage: e2e-user.mts create | reset-throttle | seed-bank | seed-payments | seed-statement | delete <e2e.xxxxxxxxxxxx@example.test>");
+      throw new Error("Usage: e2e-user.mts create | reset-throttle | seed-bank | seed-payments | seed-statement | seed-spending | delete <e2e.xxxxxxxxxxxx@example.test>");
     }
   } finally {
     await db.$disconnect();

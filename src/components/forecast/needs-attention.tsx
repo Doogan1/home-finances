@@ -20,17 +20,21 @@ function describeLow(low: LowBalance): string {
 const QUESTIONS_SHOWN = 5;
 
 export type PaymentsDiffer = { ruleId: string; ruleName: string; planned: string; typical: string; count: number };
+/** Interest at a rate whose latest credit works out to another rate (both as text, such as "3.02"). */
+export type RateDiffer = { ruleId: string; ruleName: string; inferred: string; stated: string };
 
 export function NeedsAttention({
   attention,
   questions = [],
   differ = [],
+  rates = [],
 }: {
   attention: Attention;
   questions?: readonly MatchQuestion[];
   differ?: readonly PaymentsDiffer[];
+  rates?: readonly RateDiffer[];
 }) {
-  if (attentionCount(attention) + questions.length + differ.length === 0) return <p className="muted">Nothing needs attention.</p>;
+  if (attentionCount(attention) + questions.length + differ.length + rates.length === 0) return <p className="muted">Nothing needs attention.</p>;
   return (
     <ul className="attention">
       {questions.slice(0, QUESTIONS_SHOWN).map((q) => (
@@ -79,6 +83,12 @@ export function NeedsAttention({
         <li key={`differ-${d.ruleId}`}>
           <Link href={`/bills/${d.ruleId}`}>{d.ruleName}</Link> is planned at {d.planned}, but its last {d.count} payments were typically{" "}
           {d.typical}. Change its amount, or set it to vary.
+        </li>
+      ))}
+      {rates.map((r) => (
+        <li key={`rate-${r.ruleId}`}>
+          <Link href={`/bills/${r.ruleId}`}>{r.ruleName}</Link>: the last credit works out to {r.inferred}%; you have {r.stated}%. Has the
+          rate changed?
         </li>
       ))}
       {attention.orphanEdits.map((e) => (

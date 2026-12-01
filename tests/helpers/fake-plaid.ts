@@ -142,6 +142,7 @@ type FakeTransaction = {
   merchant_name: string | null;
   pending: boolean;
   pending_transaction_id: string | null;
+  personal_finance_category?: { primary: string; detailed: string; confidence_level?: string | null } | null;
 };
 
 export function txn(overrides: Partial<FakeTransaction> & { transaction_id: string; account_id: string }): FakeTransaction {

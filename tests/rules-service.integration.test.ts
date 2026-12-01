@@ -351,3 +351,67 @@ describe("accounts with a bank attached", () => {
     ]);
   });
 });
+
+describe("interest at a rate", () => {
+  // Made-up figures throughout.
+  const interest = (patch: Record<string, unknown> = {}) =>
+    createRuleInput.parse({
+      kind: "INCOME",
+      name: "Savings interest",
+      amount: "20",
+      schedule: { recurrence: "MONTHLY", interval: 1, anchorDate: "2026-12-03", dayOfMonth: 3 },
+      allocations: [{ accountId: savings, mode: "REMAINDER" }],
+      ...patch,
+    });
+
+  it("switches an income to Rate with its rate, written on the latest version", async () => {
+    const { id } = await createRule(app, householdId, interest());
+    await updateRule(app, householdId, id, updateRuleInput.parse({ estimateMode: "RATE", ratePercent: "2.75" }));
+    const rule = await getRule(app, householdId, id);
+    expect(rule?.estimateMode).toBe("RATE");
+    expect(rule?.versions.map((v) => v.ratePercent)).toEqual(["2.75"]);
+  });
+
+  it("refuses Rate without a rate, with a split, or for a bill, and changes nothing", async () => {
+    const { id } = await createRule(app, householdId, interest());
+    await expectCode(updateRule(app, householdId, id, updateRuleInput.parse({ estimateMode: "RATE" })), "rate_needs_rate");
+    const split = await createRule(app, householdId, paycheck());
+    await expectCode(updateRule(app, householdId, split.id, updateRuleInput.parse({ estimateMode: "RATE", ratePercent: "2" })), "rate_needs_one_account");
+    const bill = await createRule(app, householdId, mortgage());
+    await expectCode(updateRule(app, householdId, bill.id, updateRuleInput.parse({ estimateMode: "RATE", ratePercent: "2" })), "rate_income_only");
+    expect((await getRule(app, householdId, id))?.estimateMode).toBe("FIXED");
+    expect((await getRule(app, householdId, split.id))?.versions[0].ratePercent).toBeUndefined();
+  });
+
+  it("carries the rate through Change from… unless a new one is given, and keeps a Rate version to one account", async () => {
+    const { id } = await createRule(app, householdId, interest());
+    await updateRule(app, householdId, id, updateRuleInput.parse({ estimateMode: "RATE", ratePercent: "2.75" }));
+    const change = { amount: "20", allocations: [{ accountId: savings, mode: "REMAINDER" }] };
+    await changeRuleFrom(app, householdId, id, changeFromInput.parse({ ...change, from: "2027-01-01" }));
+    await changeRuleFrom(app, householdId, id, changeFromInput.parse({ ...change, from: "2027-03-01", ratePercent: "3.1" }));
+    expect((await getRule(app, householdId, id))?.versions.map((v) => v.ratePercent)).toEqual(["2.75", "2.75", "3.1"]);
+    await expectCode(changeRuleFrom(app, householdId, id, changeFromInput.parse({ from: "2027-05-01", amount: "20", allocations: split() })), "rate_needs_one_account");
+  });
+
+  it("edits a version's rate in place, and keeps it when none is sent", async () => {
+    const { id } = await createRule(app, householdId, interest());
+    await updateRule(app, householdId, id, updateRuleInput.parse({ estimateMode: "RATE", ratePercent: "2.75" }));
+    const versionId = (await getRule(app, householdId, id))!.versions[0].id;
+    const body = {
+      amount: "21",
+      schedule: { recurrence: "MONTHLY", interval: 1, anchorDate: "2026-12-03", dayOfMonth: 3 },
+      allocations: [{ accountId: savings, mode: "REMAINDER" }],
+    };
+    await editRuleVersion(app, householdId, id, versionId, editVersionInput.parse(body));
+    expect((await getRule(app, householdId, id))?.versions[0]).toMatchObject({ amount: "21", ratePercent: "2.75" });
+    await editRuleVersion(app, householdId, id, versionId, editVersionInput.parse({ ...body, ratePercent: "1.5" }));
+    expect((await getRule(app, householdId, id))?.versions[0].ratePercent).toBe("1.5");
+    await expectCode(editRuleVersion(app, householdId, id, versionId, editVersionInput.parse({ ...body, ratePercent: null })), "rate_needs_rate");
+  });
+
+  it("refuses a rate the database would not hold", async () => {
+    const { id } = await createRule(app, householdId, interest());
+    const versionId = (await getRule(app, householdId, id))!.versions[0].id;
+    await expect(owner.ruleVersion.update({ where: { id: versionId }, data: { ratePercent: "30" } })).rejects.toThrow();
+  });
+});

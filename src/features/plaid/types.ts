@@ -47,7 +47,11 @@ export type ProviderTransaction = {
   pendingProviderTransactionId: string | null;
   description: string;
   merchantName: string | null;
+  /** Plaid's personal finance category (codes as sent), or null when it sent none. */
+  category: ProviderCategory | null;
 };
+
+export type ProviderCategory = { primary: string; detailed: string; confidence: string | null };
 
 export type SyncUpdateStatus = "NOT_READY" | "INITIAL_UPDATE_COMPLETE" | "HISTORICAL_UPDATE_COMPLETE" | "UNKNOWN";
 

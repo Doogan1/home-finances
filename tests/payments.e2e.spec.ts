@@ -96,8 +96,47 @@ test("a payment is confirmed once, the rest match themselves, and a match can be
   await page.goto(`/?account=${accountId}`);
   await expect(attention).toContainText("E2E Lawn care is planned at $60.00, but its last 4 payments were typically $63.25");
   await page.goto(`/bills/${ruleId}`);
+  await expect(estimate.getByRole("figure")).toHaveCount(0); // a fixed amount has no spread chart
   await estimate.getByRole("button", { name: "Let the amount vary" }).click();
   await expect(estimate).toContainText("Coming dates use $63.25");
+
+  // A varying bill shows how its payments spread: the same four totals the estimate reads.
+  const spread = estimate.getByRole("figure", { name: "Its payments over the past year" });
+  await expect(spread.getByRole("img")).toHaveAttribute(
+    "aria-label",
+    "Histogram of 4 payments from $58.00 to $66.00; the estimate, $63.25, is marked.",
+  );
+  const stats = spread.getByRole("definition");
+  await expect(stats).toHaveText(["4", "$63.25", "$62.63", "±$2.94", "$58.00", "$66.00"]);
+  await expect(spread.locator(".spread-axis")).toHaveText("$58$67");
+  await expect(spread.locator("rect.spread-recent")).toHaveCount(4); // $1 bins: 58, 62, 64 and 66
+  await expect(spread.locator("rect.spread-older")).toHaveCount(0);
+  await expect(spread.locator("figcaption")).toContainText("Last 4, which the estimate uses");
+  await expect(spread.locator("figcaption")).toContainText("Estimate $63.25");
+  // Desktop: the figures sit beside the histogram. Phone, in dark: underneath it, two to a row, in the dark accent.
+  const chartBox = await spread.locator(".spread-chart").boundingBox();
+  const statsBox = await spread.locator(".spread-stats").boundingBox();
+  expect(statsBox!.x).toBeGreaterThan(chartBox!.x + chartBox!.width - 1);
+  const desktop = page.viewportSize()!;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  const phoneChart = await spread.locator(".spread-chart").boundingBox();
+  const phoneStats = await spread.locator(".spread-stats").boundingBox();
+  expect(phoneStats!.y).toBeGreaterThan(phoneChart!.y + phoneChart!.height - 1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  const fill = await spread.locator("rect.spread-recent").first().evaluate((el) => getComputedStyle(el).fill);
+  const accent = await page.evaluate(() => {
+    const probe = document.createElement("span");
+    probe.style.color = "var(--accent)";
+    document.body.append(probe);
+    const colour = getComputedStyle(probe).color;
+    probe.remove();
+    return colour;
+  });
+  expect(fill).toBe(accent);
+  expect(accent).not.toBe("rgb(31, 107, 79)"); // the light accent
+  await page.emulateMedia({ colorScheme: null });
+  await page.setViewportSize(desktop);
   await expect(page.getByRole("table", { name: "Next 10" }).getByRole("row").nth(2)).toContainText("$63.25");
   await page.goto(`/?account=${accountId}`);
   await expect(attention).not.toContainText("is planned at");

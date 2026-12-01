@@ -25,4 +25,7 @@ export const RULE_MESSAGES: Record<RuleErrorCode, string> = {
   confirmed_needs_amount: "Enter the confirmed amount, or choose another status.",
   move_out_of_range: `An occurrence can be moved up to ${MAX_MOVE_DAYS} days either way.`,
   question_not_found: "That question has already been answered or no longer applies. Reload to see what's left.",
+  rate_income_only: "Only income can earn interest at a rate.",
+  rate_needs_rate: "Give the interest rate first.",
+  rate_needs_one_account: "Interest goes to one account: the one whose balance earns it.",
 };

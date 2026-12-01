@@ -9,7 +9,8 @@ export function StatusChip({ status }: { status: OccurrenceStatus }) {
 }
 
 /** The hover text for an amount: where it came from when it is not a confirmed one. */
-export function amountTitle(occurrence: { estimate: boolean; statementDate?: string }): string | undefined {
+export function amountTitle(occurrence: { estimate: boolean; statementDate?: string; ratePercent?: string }): string | undefined {
+  if (occurrence.estimate && occurrence.ratePercent) return `Estimate: interest at ${occurrence.ratePercent}% on the projected balance`;
   if (occurrence.estimate) return "Estimate";
   if (occurrence.statementDate) return `From the card statement of ${formatIsoDate(occurrence.statementDate)}`;
   return undefined;

@@ -141,7 +141,14 @@ export function matchRules(
 ): MatchRule[] {
   const layer = payments.map(toLayerPayment);
   return live(rules).map((r) => {
-    const base: MatchRule = { id: r.id, name: r.name, kind: r.kind, versions: r.versions, estimateMode: r.estimateMode };
+    const base: MatchRule = {
+      id: r.id,
+      name: r.name,
+      kind: r.kind,
+      versions: r.versions,
+      estimateMode: r.estimateMode,
+      ...(r.estimateMode === "RATE" ? { rate: true as const } : {}),
+    };
     const own = r.kind === "BILL" && r.paysAccount ? statements.get(r.paysAccount.id) : undefined;
     const filled = own ? statementAmounts(r.versions, own, r.statementAmount) : [];
     const rule: MatchRule = filled.length > 0 ? { ...base, statements: filled } : base;

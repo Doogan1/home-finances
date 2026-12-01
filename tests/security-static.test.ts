@@ -95,12 +95,14 @@ describe("secrets stay on the server", () => {
       "src/features/forecast/register.ts", // pure: the Register's rows
       "src/features/forecast/calendar.ts", // pure: the Calendar's month grid
       "src/features/forecast/past.ts", // pure: balances before the forecast, from saved balances and transactions
+      "src/features/forecast/interest.ts", // pure: savings interest arithmetic and inferred rates; the engine runs it in the browser too
       "src/features/payments/payee.ts", // pure: a transaction's payee as a stable key
       "src/features/payments/match.ts", // pure: which transactions look like which bills
       "src/features/payments/layer.ts", // pure: payments over occurrence edits, and typical amounts
       "src/features/payments/differ.ts", // pure: fixed bills whose payments say otherwise
       "src/features/payments/statements.ts", // pure: which date a card statement fills, and with what
       "src/features/payments/history.ts", // pure: a rule's past, planned against paid
+      "src/features/payments/distribution.ts", // pure: how a varying rule's payments spread out
       "src/features/import/workbook.ts", // reads a workbook's bytes into plain values; no database, no files
       "src/features/import/parse.ts", // pure: sheets to typed rows
       "src/features/import/choices.ts", // zod schema for choices.json only
@@ -112,6 +114,11 @@ describe("secrets stay on the server", () => {
       "src/features/plaid/format.ts", // pure display helpers
       "src/lib/auth/provider.ts", // constants and a login normaliser, shared with the users command (plain tsx)
       "src/lib/data/people.ts", // household-scoped read; the users command (plain tsx) imports it
+      "src/features/spending/categories.ts", // pure: the category taxonomy and labels; the category form shares it
+      "src/features/spending/classify.ts", // pure: a transaction's category and whether it counts
+      "src/features/spending/period.ts", // pure: months and the Spending page's address
+      "src/features/spending/report.ts", // pure: the month's figures from transactions
+      "src/features/spending/chart.ts", // pure: donut and trend geometry
     ]);
     const mustBeMarked = sourceFiles.filter((f) => {
       const r = rel(f);
@@ -225,7 +232,7 @@ describe("logging cannot leak", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("the only logging in the app is in the six reviewed places", () => {
+  it("the only logging in the app is in the seven reviewed places", () => {
     const loggers = sourceFiles.filter((f) => /console\.(log|info|warn|error|debug)\(/.test(read(f))).map(rel);
 
     expect(loggers).toEqual([
@@ -235,6 +242,7 @@ describe("logging cannot leak", () => {
       "src/features/plaid/http.ts",
       "src/features/plaid/sync.ts",
       "src/features/rules/http.ts",
+      "src/features/spending/http.ts",
     ]);
   });
 });

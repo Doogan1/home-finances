@@ -12,15 +12,25 @@ import {
 import type { RuleKind, StoredVersion } from "@/features/rules/versions";
 import { postJson } from "../post-json";
 import { AllocationFields } from "./allocation-fields";
+import { RateField } from "./rate-field";
 import { ScheduleFields } from "./schedule-fields";
 
-type Props = { ruleId: string; kind: RuleKind; version: StoredVersion; isLatest: boolean; accounts: AccountChoice[] };
+type Props = {
+  ruleId: string;
+  kind: RuleKind;
+  version: StoredVersion;
+  isLatest: boolean;
+  accounts: AccountChoice[];
+  /** The rule earns interest at a rate: show and send the version's rate. */
+  rate?: boolean;
+};
 
 /** Edit this version: fixes a mistake in place, without making history. */
-export function EditVersionForm({ ruleId, kind, version, isLatest, accounts }: Props) {
+export function EditVersionForm({ ruleId, kind, version, isLatest, accounts, rate = false }: Props) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [amount, setAmount] = useState(version.amount);
+  const [ratePercent, setRatePercent] = useState(version.ratePercent ?? "");
   const [schedule, setSchedule] = useState(() => scheduleDraftFrom(version));
   const [allocations, setAllocations] = useState(() => allocationDraftsFrom(version.allocations));
   const [note, setNote] = useState(version.note ?? "");
@@ -31,6 +41,7 @@ export function EditVersionForm({ ruleId, kind, version, isLatest, accounts }: P
   // Start from the saved version each time the form opens.
   function openForm() {
     setAmount(version.amount);
+    setRatePercent(version.ratePercent ?? "");
     setSchedule(scheduleDraftFrom(version));
     setAllocations(allocationDraftsFrom(version.allocations));
     setNote(version.note ?? "");
@@ -58,6 +69,7 @@ export function EditVersionForm({ ruleId, kind, version, isLatest, accounts }: P
       allocations: allocationBodies(allocations),
       note,
       ...(isLatest ? { effectiveTo: endsOn === "" ? null : endsOn } : {}),
+      ...(rate ? { ratePercent } : {}),
     });
     setSaving(false);
     if (!result.ok) return setError(result.message);
@@ -68,8 +80,9 @@ export function EditVersionForm({ ruleId, kind, version, isLatest, accounts }: P
   return (
     <form className="form" onSubmit={submit}>
       <p className="muted">This fixes the version itself. To change things from a date on, use Change from… instead.</p>
+      {rate && <RateField value={ratePercent} onChange={setRatePercent} />}
       <label>
-        Amount
+        {rate ? "Typical amount (used when no balance is known)" : "Amount"}
         <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} required />
       </label>
       <ScheduleFields value={schedule} onChange={setSchedule} />

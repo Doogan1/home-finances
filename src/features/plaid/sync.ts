@@ -417,6 +417,10 @@ async function applyBatch(
       pendingProviderTransactionId: t.pendingProviderTransactionId,
       description: t.description,
       merchantName: t.merchantName,
+      // Plaid's category only: the person's own choice (categoryOverride) is never written here.
+      categoryPrimary: t.category?.primary ?? null,
+      categoryDetailed: t.category?.detailed ?? null,
+      categoryConfidence: t.category?.confidence ?? null,
     };
     await tx.transaction.upsert({
       where: { plaidItemId_providerTransactionId: { plaidItemId: itemId, providerTransactionId: t.providerTransactionId } },

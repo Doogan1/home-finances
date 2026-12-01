@@ -1437,6 +1437,304 @@ p.notice-warn {
   font-variant-numeric: lining-nums tabular-nums;
 }
 
+/* ---------- Spending ---------- */
+
+/* A category keeps one hue; accounts are shades of it (opacity, set inline). */
+.spend-c0 { --spend: var(--line-strong); }
+.spend-c1 { --spend: var(--series-1); }
+.spend-c2 { --spend: var(--series-2); }
+.spend-c3 { --spend: var(--series-3); }
+.spend-c4 { --spend: var(--series-4); }
+.spend-c5 { --spend: var(--series-5); }
+.spend-c6 { --spend: var(--series-6); }
+
+.spend-head {
+  margin-bottom: var(--s3);
+}
+
+.spend-months {
+  display: flex;
+  gap: var(--s2);
+  align-items: center;
+}
+
+.spend-months .pill {
+  justify-content: center;
+  min-width: 2.5rem;
+  padding: var(--s1) var(--s3);
+  font-size: var(--t-lg);
+}
+
+.spend-month {
+  min-width: 9.5rem;
+  font-size: var(--t-lg);
+  text-align: center;
+}
+
+.pill.spend-off {
+  color: var(--muted);
+  background: transparent;
+  border-style: dashed;
+}
+
+/* On a phone the accounts stay on one line and scroll sideways. */
+@media (max-width: 40rem) {
+  .spend-accounts-nav {
+    flex-wrap: nowrap;
+    margin-right: calc(-1 * var(--s4));
+    padding-right: var(--s4);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .spend-accounts-nav .pill {
+    flex: none;
+    white-space: nowrap;
+  }
+}
+
+.spend-top {
+  margin-bottom: var(--s5);
+}
+
+.spend-top .stats dd .spend-change {
+  font-family: var(--sans);
+  font-size: var(--t-sm);
+}
+
+.spend-note {
+  margin-top: var(--s2);
+  font-size: var(--t-sm);
+}
+
+.spend-crumbs {
+  margin: 0 0 var(--s3);
+  font-size: var(--t-sm);
+}
+
+.spend-grid {
+  display: grid;
+  gap: var(--s5);
+  margin-bottom: var(--s5);
+}
+
+@media (min-width: 52rem) {
+  .spend-grid {
+    grid-template-columns: minmax(12rem, 16rem) minmax(0, 1fr);
+    align-items: start;
+  }
+}
+
+.spend-categories > h2 {
+  margin-top: 0;
+}
+
+/* Donut: the ring with the total in its middle, then its legend. */
+.spend-donut {
+  margin: 0;
+}
+
+.spend-donut-ring {
+  position: relative;
+  width: min(14rem, 70vw);
+  margin: 0 auto;
+}
+
+.spend-donut svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.spend-donut path {
+  fill: var(--spend);
+  stroke: var(--bg);
+  stroke-width: 1.5;
+}
+
+.spend-donut-total {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  font-family: var(--serif);
+  font-size: var(--t-xl);
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+.spend-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s4);
+  margin: var(--s3) 0 0;
+  padding: 0;
+  font-size: var(--t-sm);
+  list-style: none;
+}
+
+.spend-legend li {
+  display: inline-flex;
+  gap: var(--s1);
+  align-items: center;
+}
+
+.spend-legend-accounts {
+  margin: 0 0 var(--s3);
+  color: var(--muted);
+}
+
+.spend-dot,
+.spend-swatch {
+  display: inline-block;
+  flex: none;
+  width: 0.7rem;
+  height: 0.7rem;
+  border-radius: 50%;
+  background: var(--spend, var(--line-strong));
+}
+
+.spend-swatch {
+  border-radius: 2px;
+  background: var(--text);
+}
+
+/* Ranked rows: name, amount and change on one line, the bar under them. */
+.spend-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.spend-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: var(--s1) var(--s3);
+  align-items: baseline;
+  padding: var(--s3) 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.spend-name {
+  display: inline-flex;
+  gap: var(--s2);
+  align-items: center;
+  min-width: 0;
+  font-weight: 500;
+}
+
+.spend-amount {
+  font-variant-numeric: lining-nums tabular-nums;
+  text-align: right;
+}
+
+.spend-change {
+  min-width: 4rem;
+  font-size: var(--t-sm);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.spend-up {
+  color: var(--warn);
+}
+
+.spend-down {
+  color: var(--ok);
+}
+
+.spend-bar {
+  grid-column: 1 / -1;
+  display: block;
+  height: 0.625rem;
+  border-radius: 999px;
+  background: var(--surface-2);
+}
+
+.spend-bar-fill {
+  display: flex;
+  gap: 2px;
+  height: 100%;
+  min-width: 0;
+}
+
+.spend-seg {
+  min-width: 2px;
+  height: 100%;
+  background: var(--spend);
+  border-radius: 2px;
+}
+
+.spend-seg:first-child {
+  border-radius: 999px 2px 2px 999px;
+}
+
+.spend-seg:last-child {
+  border-top-right-radius: 999px;
+  border-bottom-right-radius: 999px;
+}
+
+.spend-accounts {
+  grid-column: 1 / -1;
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+
+/* Six months of columns over a light grid, with the scale at the left. */
+.spend-trend {
+  margin: 0 0 var(--s4);
+}
+
+.spend-trend-plot {
+  position: relative;
+  height: 10rem;
+  padding-left: 2.75rem;
+}
+
+.spend-trend svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.spend-gridline {
+  stroke: var(--line);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.spend-col {
+  fill: var(--line-strong);
+}
+
+.spend-col-now {
+  fill: var(--accent);
+}
+
+.spend-tick {
+  position: absolute;
+  left: 0;
+  transform: translateY(-50%);
+  font-size: var(--t-xs);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.spend-trend-labels {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  margin: var(--s1) 0 0;
+  padding: 0 0 0 2.75rem;
+  font-size: var(--t-xs);
+  text-align: center;
+  list-style: none;
+}
+
+.spend-trend-labels li {
+  display: grid;
+}
+
 /* ---------- Tables ---------- */
 
 .table {

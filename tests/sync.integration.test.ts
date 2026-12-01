@@ -166,6 +166,77 @@ describe("added, modified and removed", () => {
     expect(second.refund.removedAt).toBeNull();
   });
 
+  it("saves Plaid's category, updates it with the transaction, and never touches the person's own choice", async () => {
+    const { householdId, item } = await setup();
+    const groceries = { primary: "FOOD_AND_DRINK", detailed: "FOOD_AND_DRINK_GROCERIES", confidence_level: "HIGH" };
+    api.transactionsSync.mockResolvedValueOnce(
+      syncPage({ added: [txn({ transaction_id: "t1", account_id: CHECKING, personal_finance_category: groceries })], next_cursor: "c1" }),
+    );
+    await syncItem(deps(), householdId, item.id);
+    const [first] = await stored();
+    expect(first).toMatchObject({
+      categoryPrimary: "FOOD_AND_DRINK",
+      categoryDetailed: "FOOD_AND_DRINK_GROCERIES",
+      categoryConfidence: "HIGH",
+      categoryOverride: null,
+    });
+
+    await owner.transaction.update({ where: { id: first.id }, data: { categoryOverride: "TRANSPORTATION_GAS" } });
+    clock = new Date("2026-11-04T12:00:00Z");
+    api.transactionsSync.mockResolvedValueOnce(
+      syncPage({
+        modified: [
+          txn({
+            transaction_id: "t1",
+            account_id: CHECKING,
+            personal_finance_category: { primary: "GENERAL_MERCHANDISE", detailed: "GENERAL_MERCHANDISE_SUPERSTORES", confidence_level: "MEDIUM" },
+          }),
+        ],
+        next_cursor: "c2",
+      }),
+    );
+    await syncItem(deps(), householdId, item.id);
+    const [second] = await stored();
+    expect(second).toMatchObject({
+      categoryPrimary: "GENERAL_MERCHANDISE",
+      categoryDetailed: "GENERAL_MERCHANDISE_SUPERSTORES",
+      categoryConfidence: "MEDIUM",
+      categoryOverride: "TRANSPORTATION_GAS",
+    });
+  });
+
+  it("backfills categories when the cursor is reset, keeping every row (and so its matched payment)", async () => {
+    const { householdId, item } = await setup();
+    api.transactionsSync.mockResolvedValueOnce(
+      syncPage({ added: [txn({ transaction_id: "t1", account_id: CHECKING })], next_cursor: "c1" }),
+    );
+    await syncItem(deps(), householdId, item.id);
+    const [before] = await stored();
+    expect(before.categoryDetailed).toBeNull();
+
+    // What the migration does to every connection.
+    await owner.plaidItem.update({ where: { id: item.id }, data: { syncCursor: null, syncCursorVersion: { increment: 1 } } });
+    clock = new Date("2026-11-04T12:00:00Z");
+    api.transactionsSync.mockResolvedValueOnce(
+      syncPage({
+        added: [
+          txn({
+            transaction_id: "t1",
+            account_id: CHECKING,
+            personal_finance_category: { primary: "FOOD_AND_DRINK", detailed: "FOOD_AND_DRINK_COFFEE", confidence_level: "HIGH" },
+          }),
+        ],
+        next_cursor: "c9",
+      }),
+    );
+    await syncItem(deps(), householdId, item.id);
+    expect(requestCursors().at(-1)).toBeUndefined(); // from the beginning
+    const after = await stored();
+    expect(after).toHaveLength(1);
+    expect(after[0].id).toBe(before.id);
+    expect(after[0].categoryDetailed).toBe("FOOD_AND_DRINK_COFFEE");
+  });
+
   it("a repeated sync with nothing new is harmless", async () => {
     const { householdId, item } = await setup();
     api.transactionsSync.mockResolvedValueOnce(

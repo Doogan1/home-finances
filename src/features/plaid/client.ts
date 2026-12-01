@@ -175,6 +175,13 @@ function toProviderTransaction(t: Transaction): ProviderTransaction {
     pendingProviderTransactionId: t.pending_transaction_id ?? null,
     description: t.name || t.merchant_name || "Transaction",
     merchantName: t.merchant_name ?? null,
+    category: t.personal_finance_category?.primary && t.personal_finance_category.detailed
+      ? {
+          primary: t.personal_finance_category.primary,
+          detailed: t.personal_finance_category.detailed,
+          confidence: t.personal_finance_category.confidence_level ?? null,
+        }
+      : null,
   };
 }
 

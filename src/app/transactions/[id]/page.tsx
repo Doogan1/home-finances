@@ -7,6 +7,9 @@ import { ChooseMatchForm, UndoMatchButton } from "@/components/payments/match-bu
 import { loadTransactionMatch } from "@/features/payments/queries";
 import { getPlaidEnvironment } from "@/features/plaid/environment";
 import { formatMoney } from "@/features/plaid/format";
+import { CategoryForm } from "@/components/spending/category-form";
+import { detailedLabel, primaryLabel } from "@/features/spending/categories";
+import { loadTransactionCategory } from "@/features/spending/service";
 import { formatIsoDate } from "@/features/rules/summary";
 import { requireHouseholdOrRedirect } from "@/lib/auth/household";
 import { todayIn } from "@/lib/calendar-date";
@@ -35,10 +38,11 @@ async function Transaction({ params }: { params: Params }) {
   const { householdId } = await requireHouseholdOrRedirect();
   const db = getDb();
   const { timeZone } = await db.household.findUniqueOrThrow({ where: { id: householdId }, select: { timeZone: true } });
-  const match = await loadTransactionMatch(db, householdId, id, {
-    environment: getPlaidEnvironment(),
-    today: timeZone ? todayIn(timeZone) : null,
-  });
+  const environment = getPlaidEnvironment();
+  const [match, category] = await Promise.all([
+    loadTransactionMatch(db, householdId, id, { environment, today: timeZone ? todayIn(timeZone) : null }),
+    loadTransactionCategory(db, householdId, id, { environment }),
+  ]);
   if (!match) notFound();
 
   const { transaction, payment } = match;
@@ -98,6 +102,38 @@ async function Transaction({ params }: { params: Params }) {
           <ChooseMatchForm transactionId={transaction.id} choices={choices} suggested={match.suggested} />
         </section>
       )}
+
+      {category && (
+        <section aria-labelledby="category-heading">
+          <h2 id="category-heading">Category</h2>
+          <p>
+            {category.category.detailed
+              ? `${primaryLabel(category.category.primary)} · ${detailedLabel(category.category.detailed)}`
+              : primaryLabel(category.category.primary)}{" "}
+            <span className="muted">({CATEGORY_SOURCE[category.category.source]})</span>
+          </p>
+          {category.category.source !== "plaid" && category.plaidDetailed && (
+            <p className="muted">Plaid&apos;s category: {detailedLabel(category.plaidDetailed)}.</p>
+          )}
+          <p className="muted">
+            It decides where this counts on <Link href="/spending">Spending</Link>. Transfers between your accounts, card payments
+            and income are never counted as spending.
+          </p>
+          <CategoryForm
+            transactionId={transaction.id}
+            payee={transaction.payee}
+            current={category.category.detailed}
+            canReset={category.category.source === "override" || category.category.source === "rule"}
+          />
+        </section>
+      )}
     </>
   );
 }
+
+const CATEGORY_SOURCE = {
+  override: "your choice",
+  rule: "your rule for this payee",
+  plaid: "from the bank",
+  none: "not categorized yet",
+} as const;

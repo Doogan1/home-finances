@@ -20,8 +20,12 @@ export type FakeIssuer = {
   setNextLogin(login: string | null): void;
   /** Corrupt the signature of the next ID token. */
   tamperNextToken(): void;
+  /** Replace claims in the next ID token (wrong iss, aud, an expired exp...). */
+  overrideNextClaims(claims: Record<string, unknown>): void;
   /** The numeric `sub` this issuer gives a login (like tsidp's node user id). */
   subjectFor(login: string): string;
+  /** A valid, signed ID token for a login, as /token would issue it. */
+  mintIdToken(login: string, nonce?: string): string;
   close(): Promise<void>;
 };
 
@@ -65,10 +69,27 @@ export async function startFakeIssuer(): Promise<FakeIssuer> {
   const codes = new Map<string, PendingCode>();
   let nextLogin: string | null = "someone@example.test";
   let tamperNext = false;
+  let nextClaims: Record<string, unknown> = {};
   let issuer = "";
 
   const subjectFor = (login: string) =>
     String(BigInt(`0x${createHash("sha256").update(login).digest("hex").slice(0, 12)}`));
+
+  function idTokenFor(login: string | null, nonce: string | undefined): string {
+    const now = Math.floor(Date.now() / 1000);
+    return signJwt(
+      {
+        iss: issuer,
+        aud: clientId,
+        sub: subjectFor(login ?? "no-email"),
+        iat: now,
+        exp: now + TOKEN_LIFETIME_SECONDS,
+        ...(login === null ? {} : { email: login, email_verified: true, name: "Fake Person" }),
+        ...(nonce ? { nonce } : {}),
+      },
+      privateKey,
+    );
+  }
 
   const server = createServer((req, res) => {
     handle(req, res).catch(() => json(res, 500, { error: "server_error" }));
@@ -137,17 +158,12 @@ export async function startFakeIssuer(): Promise<FakeIssuer> {
         return json(res, 400, { error: "invalid_grant" });
       }
 
-      const now = Math.floor(Date.now() / 1000);
-      const claims: Record<string, unknown> = {
-        iss: issuer,
-        aud: clientId,
-        sub: subjectFor(pending.login ?? "no-email"),
-        iat: now,
-        exp: now + TOKEN_LIFETIME_SECONDS,
-        ...(pending.login === null ? {} : { email: pending.login, email_verified: true, name: "Fake Person" }),
-        ...(pending.nonce ? { nonce: pending.nonce } : {}),
-      };
-      let idToken = signJwt(claims, privateKey);
+      let idToken = idTokenFor(pending.login, pending.nonce);
+      if (Object.keys(nextClaims).length > 0) {
+        const payload = JSON.parse(Buffer.from(idToken.split(".")[1], "base64url").toString("utf8"));
+        idToken = signJwt({ ...payload, ...nextClaims }, privateKey);
+        nextClaims = {};
+      }
       if (tamperNext) {
         tamperNext = false;
         const [h, p, s] = idToken.split(".");
@@ -180,7 +196,11 @@ export async function startFakeIssuer(): Promise<FakeIssuer> {
     tamperNextToken() {
       tamperNext = true;
     },
+    overrideNextClaims(claims) {
+      nextClaims = claims;
+    },
     subjectFor,
+    mintIdToken: (login, nonce) => idTokenFor(login, nonce),
     close: () =>
       new Promise<void>((resolve, reject) => {
         server.closeAllConnections();

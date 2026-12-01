@@ -66,22 +66,36 @@ function startSignIn(target: Auth): Promise<Response> {
   );
 }
 
-/** Drives the redirect flow like a browser would, returning the app's final callback response. */
-async function signInWithIssuer(login: string | null): Promise<{ response: Response; cookie: string }> {
-  issuer.setNextLogin(login);
-  const started = await startSignIn(auth);
+function postAuth(path: string, body: unknown, cookie = ""): Promise<Response> {
+  return auth.handler(
+    new Request(`${BASE_URL}/api/auth${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: BASE_URL, ...(cookie ? { cookie } : {}) },
+      body: JSON.stringify(body),
+    }),
+  );
+}
+
+/** Follows an authorize URL through the fake issuer and back into the app's callback. */
+async function completeAtIssuer(started: Response, login: string | null, cookie = "") {
   expect(started.status).toBe(200);
   const { url } = (await started.json()) as { url: string };
   expect(url.startsWith(`${issuer.issuer}/authorize`)).toBe(true);
-  const stateCookie = cookieHeader(started);
+  issuer.setNextLogin(login);
+  const cookies = [cookie, cookieHeader(started)].filter(Boolean).join("; ");
 
   const authorized = await fetch(url, { redirect: "manual" });
   expect(authorized.status).toBe(302);
   const callback = authorized.headers.get("location")!;
   expect(callback.startsWith(`${BASE_URL}/api/auth/callback/${OIDC_PROVIDER_ID}?`)).toBe(true);
 
-  const response = await auth.handler(new Request(callback, { headers: { cookie: stateCookie } }));
+  const response = await auth.handler(new Request(callback, { headers: { cookie: cookies } }));
   return { response, cookie: cookieHeader(response) };
+}
+
+/** Drives the redirect flow like a browser would, returning the app's final callback response. */
+async function signInWithIssuer(login: string | null): Promise<{ response: Response; cookie: string }> {
+  return completeAtIssuer(await startSignIn(auth), login);
 }
 
 async function seed() {
@@ -198,6 +212,82 @@ describe("signing in through the OIDC issuer", () => {
     expectErrorRedirect((await signInWithIssuer(null)).response);
     // An email claim that is not name@domain gives an empty subject.
     expectErrorRedirect((await signInWithIssuer("partner")).response);
+    expect(await owner.session.count()).toBe(0);
+  });
+});
+
+describe("ID token claims", () => {
+  const now = () => Math.floor(Date.now() / 1000);
+  const cases: [string, () => Record<string, unknown>][] = [
+    ["from another issuer", () => ({ iss: "http://127.0.0.1:1" })],
+    ["for another client", () => ({ aud: "someone-else" })],
+    ["that has expired", () => ({ iat: now() - 900, exp: now() - 600 })],
+  ];
+
+  it.each(cases)("refuses a token %s", async (_label, claims) => {
+    await seed();
+    await linkLogin(owner, { email: "partner@example.test", login: "partner@example.test" });
+    issuer.overrideNextClaims(claims());
+
+    const { response } = await signInWithIssuer("partner@example.test");
+
+    expectErrorRedirect(response);
+    expect(await owner.session.count()).toBe(0);
+  });
+});
+
+describe("links are made only by the owner", () => {
+  async function passwordSession(): Promise<string> {
+    const response = await postAuth("/sign-in/email", { email: "owner@example.test", password: PASSWORD });
+    expect(response.status).toBe(200);
+    return cookieHeader(response);
+  }
+
+  async function oidcLinks() {
+    return owner.authAccount.count({ where: { providerId: OIDC_PROVIDER_ID } });
+  }
+
+  it("does not let a signed-in person link their own login through the redirect flow", async () => {
+    await seed();
+    const cookie = await passwordSession();
+
+    const started = await postAuth(
+      "/link-social",
+      { provider: OIDC_PROVIDER_ID, callbackURL: "/", errorCallbackURL: "/login" },
+      cookie,
+    );
+    // Same email as the account, verified: only the linking rule stands in the way.
+    const { response } = await completeAtIssuer(started, "owner@example.test", cookie);
+
+    expectErrorRedirect(response);
+    expect(await oidcLinks()).toBe(0);
+  });
+
+  it("refuses an ID token posted to link-social", async () => {
+    await seed();
+    const cookie = await passwordSession();
+
+    const response = await postAuth(
+      "/link-social",
+      { provider: OIDC_PROVIDER_ID, idToken: { token: issuer.mintIdToken("owner@example.test") } },
+      cookie,
+    );
+
+    expect(response.status).toBe(400);
+    expect(await oidcLinks()).toBe(0);
+  });
+
+  it("refuses an ID token posted to sign-in, even a valid one for a linked person", async () => {
+    await seed();
+    await linkLogin(owner, { email: "partner@example.test", login: "partner@example.test" });
+
+    const response = await postAuth("/sign-in/social", {
+      provider: OIDC_PROVIDER_ID,
+      idToken: { token: issuer.mintIdToken("partner@example.test") },
+    });
+
+    expect(response.status).toBe(400);
+    expect(response.headers.getSetCookie().join("\n")).not.toContain("session_token=");
     expect(await owner.session.count()).toBe(0);
   });
 });

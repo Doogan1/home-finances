@@ -1,6 +1,7 @@
 import "server-only";
 import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 import { nextCookies } from "better-auth/next-js";
 import { genericOAuth } from "better-auth/plugins/generic-oauth";
 import type { PrismaClient } from "@/generated/prisma/client";
@@ -32,6 +33,22 @@ function loginSubject(email: unknown): string {
     return "";
   }
 }
+
+/** Endpoints that would otherwise accept an ID token straight from the browser. */
+const ID_TOKEN_ENDPOINTS = new Set(["/sign-in/social", "/link-social"]);
+
+/**
+ * The only way in through a provider is the redirect flow, where Better Auth
+ * mints the nonce. A posted ID token carries a nonce the caller chose, so a
+ * leaked token could be replayed for a session; refuse such bodies outright.
+ */
+const rejectPostedIdTokens = createAuthMiddleware(async (ctx) => {
+  if (!ID_TOKEN_ENDPOINTS.has(ctx.path)) return;
+  const body: unknown = ctx.body;
+  if (body && typeof body === "object" && "idToken" in body) {
+    throw new APIError("BAD_REQUEST", { message: "Invalid request" });
+  }
+});
 
 /**
  * Sign-in through an OIDC issuer such as Tailscale's tsidp. Register the
@@ -95,9 +112,12 @@ export function createAuth({ db, secret, baseURL, oidc }: AuthDeps) {
       // Provider access and refresh tokens are stored encrypted with the auth
       // secret.
       encryptOAuthTokens: true,
-      // A provider login never attaches itself to someone who merely has the
-      // same email: links are made only by the owner, with `users link`.
-      accountLinking: { disableImplicitLinking: true },
+      // Links are made only by the owner, with `users link`. `enabled: false`
+      // stops a signed-in person linking their own login through
+      // /link-social; `disableImplicitLinking` stops a provider login
+      // attaching itself to someone who merely has the same email.
+      // Already-linked logins still sign in.
+      accountLinking: { enabled: false, disableImplicitLinking: true },
     },
 
     session: {
@@ -133,6 +153,8 @@ export function createAuth({ db, secret, baseURL, oidc }: AuthDeps) {
         "/sign-in/email": { window: SIGN_IN_WINDOW_SECONDS, max: SIGN_IN_MAX_ATTEMPTS },
       },
     },
+
+    hooks: { before: rejectPostedIdTokens },
 
     // nextCookies must be last: lets sign-in/out set cookies when called from
     // Server Actions.

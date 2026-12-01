@@ -33,7 +33,10 @@ export type RuleErrorCode =
   | "occurrence_not_found"
   | "confirmed_needs_amount"
   | "move_out_of_range"
-  | "question_not_found";
+  | "question_not_found"
+  | "rate_income_only"
+  | "rate_needs_rate"
+  | "rate_needs_one_account";
 
 /** How far one occurrence can be moved from the date the rule gave it, either way. */
 export const MAX_MOVE_DAYS = 62;
@@ -75,8 +78,18 @@ export function allocationProblem(
   return typeof shares === "string" ? shares : null;
 }
 
-export type ChangeFrom = { from: IsoDate; amount: string; note: string | null; allocations: AllocationLike[]; schedule: Pattern | null };
+export type ChangeFrom = {
+  from: IsoDate;
+  amount: string;
+  note: string | null;
+  allocations: AllocationLike[];
+  schedule: Pattern | null;
+  /** Left out: the new version keeps the current rate. */
+  ratePercent?: string | null;
+};
 export type NewVersion = VersionDraft & { effectiveFrom: IsoDate; effectiveTo: IsoDate | null };
+
+const rateOf = (ratePercent: string | null) => (ratePercent === null ? {} : { ratePercent });
 
 const patternOf = (v: Pattern): Pattern => ({
   recurrence: v.recurrence,
@@ -121,6 +134,8 @@ export function planChangeFrom(
         amount: change.amount,
         note: change.note,
         allocations: change.allocations,
+        // The new version keeps the current rate unless the change gives one.
+        ...rateOf(change.ratePercent === undefined ? (current.ratePercent ?? null) : change.ratePercent),
       },
     },
   };

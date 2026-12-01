@@ -26,6 +26,7 @@ export function toStoredVersion(row: VersionRow): StoredVersion {
     dayOfMonth: row.dayOfMonth,
     secondDay: row.secondDay,
     note: row.note,
+    ratePercent: row.ratePercent?.toFixed() ?? null,
     allocations: row.allocations.map((a) => ({ accountId: a.accountId, mode: a.mode, value: a.value?.toFixed() ?? null })),
   };
 }
@@ -37,7 +38,7 @@ export type RuleView = {
   category: string | null;
   notes: string | null;
   archivedAt: Date | null;
-  estimateMode: "FIXED" | "VARIES";
+  estimateMode: "FIXED" | "VARIES" | "RATE";
   statementAmount: "BALANCE" | "MINIMUM";
   paysAccount: { id: string; name: string } | null;
   versions: StoredVersion[];

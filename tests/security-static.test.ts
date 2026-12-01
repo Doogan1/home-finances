@@ -71,6 +71,7 @@ describe("secrets stay on the server", () => {
       "src/lib/auth/password.ts", // also used by the bootstrap CLI; holds no secret
       "src/lib/auth/origin.ts", // pure functions
       "src/lib/auth/client.ts", // browser-side helper
+      "src/lib/auth/next-path.ts", // pure routing decisions; the proxy imports it
       "src/lib/calendar-date.ts", // pure date helpers, usable from forms
       "src/lib/money.ts", // pure money parsing, usable from forms
       "src/lib/cents.ts", // pure money arithmetic, usable from forms
@@ -123,7 +124,12 @@ describe("secrets stay on the server", () => {
   });
 
   it("the deliberately unmarked modules really are free of secrets and server dependencies", () => {
-    for (const file of ["src/lib/auth/origin.ts", "src/features/plaid/format.ts", "src/features/plaid/types.ts"]) {
+    for (const file of [
+      "src/lib/auth/origin.ts",
+      "src/lib/auth/next-path.ts",
+      "src/features/plaid/format.ts",
+      "src/features/plaid/types.ts",
+    ]) {
       const source = read(path.join(ROOT, file));
       expect(source, file).not.toMatch(/process\.env|getServerConfig|@\/lib\/db|node:crypto/);
     }
@@ -132,7 +138,11 @@ describe("secrets stay on the server", () => {
   it("configuration is read from the environment in exactly one place", () => {
     const readers = sourceFiles.filter((f) => /process\.env/.test(read(f))).map(rel);
 
-    expect(readers).toEqual(["src/lib/config.ts"]);
+    // The proxy must stay free of server-only code, so it reads one non-secret
+    // switch directly: whether OIDC sign-in is on. Nothing else.
+    expect(readers).toEqual(["src/lib/config.ts", "src/proxy.ts"]);
+    const proxyReads = read(path.join(ROOT, "src/proxy.ts")).match(/process\.env\.?\w*/g);
+    expect(proxyReads).toEqual(["process.env.OIDC_ISSUER"]);
   });
 
   it("nothing is exposed to the browser through NEXT_PUBLIC_ variables", () => {

@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from "vitest";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { createAuth, type Auth } from "@/lib/auth/auth";
+import { startAutoSignIn } from "@/lib/auth/auto-sign-in";
 import { resolveHousehold } from "@/lib/auth/household";
-import { OIDC_PROVIDER_ID } from "@/lib/auth/provider";
+import { MANUAL_SIGNIN_COOKIE, OIDC_PROVIDER_ID } from "@/lib/auth/provider";
 import { addMember, createHouseholdWithOwner, linkLogin } from "../scripts/lib/users.mjs";
 import { startFakeIssuer, type FakeIssuer } from "./helpers/fake-oidc";
 import { createTestClient, truncateAll } from "./helpers/test-db";
@@ -299,5 +300,141 @@ describe("without OIDC configured", () => {
     const response = await startSignIn(plain);
 
     expect(response.ok).toBe(false);
+  });
+});
+
+/** The Set-Cookie header for one cookie name, or undefined. */
+function setCookieFor(response: Response, name: string): string | undefined {
+  return response.headers.getSetCookie().find((c) => c.startsWith(`${name}=`));
+}
+
+function autoSignIn(target: Auth | null, query: string, cookie = ""): Promise<Response> {
+  return startAutoSignIn(
+    { auth: target, appUrl: BASE_URL },
+    new Request(`${BASE_URL}/api/sign-in/auto${query}`, { headers: cookie ? { cookie } : {} }),
+  );
+}
+
+describe("automatic sign-in", () => {
+  it("redirects to the issuer with Better Auth's state cookie, and lands back on the page", async () => {
+    const { partnerId } = await seed();
+    await linkLogin(owner, { email: "partner@example.test", login: "partner@example.test" });
+
+    const started = await autoSignIn(auth, `?next=${encodeURIComponent("/bills?month=2026-12")}`);
+
+    expect(started.status).toBe(302);
+    expect(started.headers.get("cache-control")).toBe("no-store");
+    const authorize = started.headers.get("location")!;
+    expect(authorize.startsWith(`${issuer.issuer}/authorize?`)).toBe(true);
+    expect(started.headers.getSetCookie().join("\n")).toMatch(/state=/);
+
+    issuer.setNextLogin("partner@example.test");
+    const authorized = await fetch(authorize, { redirect: "manual" });
+    const callback = await auth.handler(
+      new Request(authorized.headers.get("location")!, { headers: { cookie: cookieHeader(started) } }),
+    );
+
+    expect(callback.status).toBe(302);
+    expect(callback.headers.get("location")).toBe("/bills?month=2026-12");
+    const context = await resolveHousehold({ auth, db: app }, new Headers({ cookie: cookieHeader(callback) }));
+    expect(context?.userId).toBe(partnerId);
+  });
+
+  it.each(["//evil.example", "https://evil.example/", "/\\evil.example"])("never returns to %s", async (next) => {
+    const started = await autoSignIn(auth, `?next=${encodeURIComponent(next)}`);
+
+    expect(started.status).toBe(302);
+    // The callback target travels in Better Auth's state; drive it to the end.
+    await seed();
+    await linkLogin(owner, { email: "partner@example.test", login: "partner@example.test" });
+    issuer.setNextLogin("partner@example.test");
+    const authorized = await fetch(started.headers.get("location")!, { redirect: "manual" });
+    const callback = await auth.handler(
+      new Request(authorized.headers.get("location")!, { headers: { cookie: cookieHeader(started) } }),
+    );
+    expect(callback.headers.get("location")).toBe("/");
+  });
+
+  it("clears the signed-out marker only when asked to retry", async () => {
+    const plain = await autoSignIn(auth, "?next=/", `${MANUAL_SIGNIN_COOKIE}=1`);
+    expect(setCookieFor(plain, MANUAL_SIGNIN_COOKIE)).toBeUndefined();
+
+    const retry = await autoSignIn(auth, "?next=/&retry=1", `${MANUAL_SIGNIN_COOKIE}=1`);
+    expect(retry.status).toBe(302);
+    expect(setCookieFor(retry, MANUAL_SIGNIN_COOKIE)).toMatch(/Max-Age=0/i);
+  });
+
+  it("sends the visitor to the login page when the issuer cannot be reached", async () => {
+    const unreachable = createAuth({
+      db: app,
+      secret: SECRET,
+      baseURL: BASE_URL,
+      oidc: { issuer: "http://127.0.0.1:1", clientId: "x", clientSecret: "y", providerName: "Tailscale" },
+    });
+
+    const response = await autoSignIn(unreachable, "?next=/bills");
+
+    expect(response.status).toBe(302);
+    expect(response.headers.get("location")).toBe(`${BASE_URL}/login?error=unavailable`);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it("sends the visitor to the login page when OIDC is not configured", async () => {
+    const response = await autoSignIn(null, "?next=/bills");
+
+    expect(response.status).toBe(302);
+    expect(response.headers.get("location")).toBe(`${BASE_URL}/login`);
+  });
+});
+
+describe("signing out", () => {
+  async function passwordSession(): Promise<string> {
+    const response = await postAuth("/sign-in/email", { email: "owner@example.test", password: PASSWORD });
+    expect(response.status).toBe(200);
+    return cookieHeader(response);
+  }
+
+  it("marks the browser so it is not signed straight back in", async () => {
+    await seed();
+
+    const response = await postAuth("/sign-out", {}, await passwordSession());
+
+    expect(response.status).toBe(200);
+    const marker = setCookieFor(response, MANUAL_SIGNIN_COOKIE) ?? "";
+    expect(marker).toMatch(new RegExp(`^${MANUAL_SIGNIN_COOKIE}=1;`));
+    expect(marker).toMatch(/HttpOnly/i);
+    expect(marker).toMatch(/SameSite=Lax/i);
+    expect(marker).toMatch(/Path=\//);
+    expect(marker).toMatch(/Max-Age=2592000/);
+  });
+
+  it("does not mark the browser when the sign-out is refused", async () => {
+    await seed();
+    const cookie = await passwordSession();
+
+    const response = await auth.handler(
+      new Request(`${BASE_URL}/api/auth/sign-out`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: "https://evil.example", cookie },
+        body: "{}",
+      }),
+    );
+
+    expect(response.ok).toBe(false);
+    expect(setCookieFor(response, MANUAL_SIGNIN_COOKIE)).toBeUndefined();
+  });
+
+  it("is undone by a successful sign-in through the issuer, not by a failed one", async () => {
+    await seed();
+    await linkLogin(owner, { email: "partner@example.test", login: "partner@example.test" });
+    const marker = `${MANUAL_SIGNIN_COOKIE}=1`;
+
+    const failed = await completeAtIssuer(await startSignIn(auth), "stranger@example.test", marker);
+    expectErrorRedirect(failed.response);
+    expect(setCookieFor(failed.response, MANUAL_SIGNIN_COOKIE)).toBeUndefined();
+
+    const succeeded = await completeAtIssuer(await startSignIn(auth), "partner@example.test", marker);
+    expect(succeeded.cookie).toContain("session_token=");
+    expect(setCookieFor(succeeded.response, MANUAL_SIGNIN_COOKIE)).toMatch(/Max-Age=0/i);
   });
 });

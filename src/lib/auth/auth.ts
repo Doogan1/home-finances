@@ -9,7 +9,7 @@ import { getServerConfig, type ServerConfig } from "@/lib/config";
 import { getDb } from "@/lib/db";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, hashPassword, verifyPassword } from "./password";
 import { shouldUseSecureCookies } from "./origin";
-import { OIDC_PROVIDER_ID, normalizeLogin } from "./provider";
+import { MANUAL_SIGNIN_COOKIE, OIDC_PROVIDER_ID, normalizeLogin } from "./provider";
 
 const SESSION_LIFETIME_SECONDS = 60 * 60 * 24 * 7; // 7 days
 const SESSION_REFRESH_SECONDS = 60 * 60 * 24; // extend at most once a day
@@ -49,6 +49,38 @@ const rejectPostedIdTokens = createAuthMiddleware(async (ctx) => {
     throw new APIError("BAD_REQUEST", { message: "Invalid request" });
   }
 });
+
+const MANUAL_SIGNIN_MAX_AGE_SECONDS = 60 * 60 * 24 * 30; // 30 days
+
+/**
+ * Keeps automatic sign-in from undoing a sign-out. Signing out marks the
+ * browser, and the proxy then sends it to the login page instead of the
+ * issuer; a successful sign-in through the issuer (the login page's button)
+ * removes the mark; a callback that made no session leaves it alone.
+ *
+ * After hooks also run when the endpoint threw. Better Auth's callback always
+ * ends in a 302 APIError (success or not), so `newSession` is what tells them
+ * apart. Any other error leaves the mark alone; a cross-site sign-out never
+ * gets here (the router refuses it before hooks run).
+ */
+function manualSignInMarker(secure: boolean) {
+  return createAuthMiddleware(async (ctx) => {
+    const returned = ctx.context.returned;
+    if (returned instanceof APIError && returned.statusCode !== 302) return;
+
+    if (ctx.path === "/sign-out") {
+      ctx.setCookie(MANUAL_SIGNIN_COOKIE, "1", {
+        httpOnly: true,
+        sameSite: "lax",
+        secure,
+        path: "/",
+        maxAge: MANUAL_SIGNIN_MAX_AGE_SECONDS,
+      });
+    } else if (ctx.path === "/callback/:id" && ctx.context.newSession) {
+      ctx.setCookie(MANUAL_SIGNIN_COOKIE, "", { httpOnly: true, sameSite: "lax", secure, path: "/", maxAge: 0 });
+    }
+  });
+}
 
 /**
  * Sign-in through an OIDC issuer such as Tailscale's tsidp. Register the
@@ -154,7 +186,7 @@ export function createAuth({ db, secret, baseURL, oidc }: AuthDeps) {
       },
     },
 
-    hooks: { before: rejectPostedIdTokens },
+    hooks: { before: rejectPostedIdTokens, after: manualSignInMarker(secure) },
 
     // nextCookies must be last: lets sign-in/out set cookies when called from
     // Server Actions.

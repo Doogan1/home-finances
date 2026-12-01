@@ -41,6 +41,7 @@ model Household {
   occurrenceOverrides OccurrenceOverride[]
   payments            Payment[]
   matchDeclines       MatchDecline[]
+  categoryRules       CategoryRule[]
 }
 
 // User, Session, AuthAccount and RateLimit are the tables Better Auth reads and
@@ -451,6 +452,15 @@ model Transaction {
   pendingProviderTransactionId String?
   description                  String
   merchantName                 String?
+  // Plaid's personal finance category, as sent (v2 codes such as
+  // FOOD_AND_DRINK / FOOD_AND_DRINK_GROCERIES). Null before the backfill sync,
+  // or when Plaid sent none. Written by sync only.
+  categoryPrimary              String?
+  categoryDetailed             String?
+  categoryConfidence           String?
+  // The person's choice for this one transaction (a detailed code). Never
+  // written by sync, so a re-sync keeps it.
+  categoryOverride             String?
   // Set when the provider reports the transaction removed.
   removedAt                    DateTime?
   createdAt                    DateTime  @default(now())
@@ -463,6 +473,23 @@ model Transaction {
 
   @@unique([plaidItemId, providerTransactionId])
   @@index([accountId, date(sort: Desc)])
+}
+
+// "Always use this category for this payee": matched on payeeKey() (the key
+// payment matching uses), for past and future transactions alike. Beaten only
+// by a transaction's own categoryOverride.
+model CategoryRule {
+  id          String   @id @default(uuid()) @db.Uuid
+  householdId String   @db.Uuid
+  payeeKey    String
+  // A detailed category code.
+  detailed    String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  household Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
+
+  @@unique([householdId, payeeKey])
 }
 
 // A bank transaction that paid one bill, or was one income. Occurrence edits are

@@ -16,6 +16,8 @@ import {
   createFakePlaidApi,
   networkError,
   sdkError,
+  syncPage,
+  txn,
 } from "./helpers/fake-plaid";
 
 function gatewayWith(api = createFakePlaidApi()) {
@@ -271,5 +273,30 @@ describe("card statements (Liabilities)", () => {
     api.liabilitiesGet.mockResolvedValueOnce({ data: liabilitiesResponse(null) });
 
     expect((await gatewayWith(api).gateway.getLiabilities(ACCESS_TOKEN)).cards).toEqual([]);
+  });
+});
+
+describe("transaction categories", () => {
+  it("keeps Plaid's personal finance category as sent, and null when there is none", async () => {
+    const { api, gateway } = gatewayWith();
+    api.transactionsSync.mockResolvedValueOnce(
+      syncPage({
+        added: [
+          txn({
+            transaction_id: "t1",
+            account_id: "a1",
+            personal_finance_category: { primary: "FOOD_AND_DRINK", detailed: "FOOD_AND_DRINK_GROCERIES", confidence_level: "VERY_HIGH" },
+          }),
+          txn({ transaction_id: "t2", account_id: "a1", personal_finance_category: null }),
+          txn({ transaction_id: "t3", account_id: "a1" }),
+        ],
+      }),
+    );
+    const page = await gateway.syncTransactions(ACCESS_TOKEN, null, 100);
+    expect(page.added.map((t) => t.category)).toEqual([
+      { primary: "FOOD_AND_DRINK", detailed: "FOOD_AND_DRINK_GROCERIES", confidence: "VERY_HIGH" },
+      null,
+      null,
+    ]);
   });
 });

@@ -109,6 +109,8 @@ describe("secrets stay on the server", () => {
       "src/features/import/report.ts", // pure: the importer's printout
       "src/features/plaid/types.ts", // types and error classes only
       "src/features/plaid/format.ts", // pure display helpers
+      "src/lib/auth/provider.ts", // constants and a login normaliser, shared with the users command (plain tsx)
+      "src/lib/data/people.ts", // household-scoped read; the users command (plain tsx) imports it
     ]);
     const mustBeMarked = sourceFiles.filter((f) => {
       const r = rel(f);

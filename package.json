@@ -17,6 +17,7 @@
     "db:migrate": "tsx scripts/migrate.mts",
     "db:migrate:dev": "prisma migrate dev",
     "auth:bootstrap": "tsx scripts/bootstrap-user.mts",
+    "users": "tsx scripts/users.mts",
     "plaid:sandbox": "NODE_OPTIONS=--conditions=react-server tsx scripts/plaid-sandbox.mts",
     "sync": "NODE_OPTIONS=--conditions=react-server tsx scripts/sync.mts",
     "backup": "node scripts/backup.mjs",

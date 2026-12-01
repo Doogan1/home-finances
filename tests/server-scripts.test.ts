@@ -49,6 +49,12 @@ describe("server shell scripts", () => {
     expect(hf).toContain('docker compose run --rm preflight npm run preflight -- --backup-age-hours "$age"');
   });
 
+  it("hf users runs the users command in the one-off container and lists it in the usage", () => {
+    const hf = readFileSync("deploy/server/hf.sh", "utf8");
+    expect(hf).toContain('exec docker compose run --rm users npm run users -- "$@"');
+    expect(hf).toMatch(/Usage:.* \| users <command>/);
+  });
+
   it("env.sh names the production project, file and env file", () => {
     const env = readFileSync("deploy/server/env.sh", "utf8");
     expect(env).toContain("export COMPOSE_PROJECT_NAME=home-finances");

@@ -1,19 +1,30 @@
-# Continuous checks. Everything here uses synthetic data and fake credentials:
-# no job calls Plaid's API, a bank, or any real service, and no repository secret is
-# used. Not run from the author's machine (it needs GitHub Actions); the same
-# steps are what `docker compose exec app npm run ...` runs locally.
+# Continuous checks, and the gate on main. Everything here uses synthetic data and
+# fake credentials: no job calls Plaid's API, a bank, or any real service, and no
+# repository secret is used. The repository is public, so keep it that way.
 #
-# Not covered here, because they need Docker Desktop on a developer machine:
-# `npm run test:e2e`, `npm run test:backup`, `npm run verify:image`.
+# `ci-ok` is the one required check in the main ruleset
+# (docs/pull-request-workflow.md). The homelab deploys a commit on main only once
+# this workflow's push run for that commit succeeded (docs/homelab-deployment.md,
+# "How changes reach the server").
+#
+# Actions are pinned to commit ids. To update one, resolve the new tag with
+# `gh api repos/<owner>/<action>/commits/<tag> --jq .sha` and keep the tag as a comment.
 
 name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  # A newer push to a PR makes the older run pointless; runs on main are never
+  # cancelled, because the server looks for each main commit's result.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   checks:
@@ -50,9 +61,8 @@ jobs:
       PLAID_ENV: sandbox
 
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
           cache: npm
@@ -62,6 +72,81 @@ jobs:
 
       - run: npm run lint
       - run: npm run typecheck
+      # Includes tests/autodeploy.test.ts, which needs Linux with jq and flock (this runner has both).
       - run: npm test
       - run: npm run build
       - run: npm run test:integration
+
+  # The browser tests against the development stack, as `npm run test:e2e` runs locally.
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+      # A .env of freshly generated throwaway secrets, for this run only.
+      - run: npm run setup:env
+      - run: docker compose up -d --build --wait --wait-timeout 300
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+      - name: App logs
+        if: failure()
+        run: docker compose logs --tail 200 app
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: failure()
+        with:
+          name: e2e-test-results
+          path: test-results/
+          retention-days: 7
+      - if: always()
+        run: docker compose down -v
+
+  # The production image: it builds, holds none of the secrets, runs as non-root,
+  # and passes the whole browser suite (scripts/verify-production-image.mjs).
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+      - run: npm run setup:env
+      # The image check's browser tests create their user through the dev app container.
+      - run: docker compose up -d --build --wait --wait-timeout 300
+      - run: npx playwright install --with-deps chromium
+      - run: npm run verify:image
+      - name: App logs
+        if: failure()
+        run: docker compose logs --tail 200 app
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: failure()
+        with:
+          name: image-test-results
+          path: test-results/
+          retention-days: 7
+      - if: always()
+        run: docker compose down -v
+
+  # The single required check. It must always run: GitHub treats a skipped
+  # required check as passing, so `needs` alone would let a failed job through.
+  ci-ok:
+    if: always()
+    needs: [checks, e2e, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Results: $RESULTS"
+          for r in $RESULTS; do [ "$r" = success ] || exit 1; done

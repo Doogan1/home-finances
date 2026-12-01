@@ -96,6 +96,8 @@ jobs:
       # src/generated, and next dev writes next-env.d.ts. A throwaway runner only.
       - run: chmod -R a+rwX .
       - run: docker compose up -d --build --wait --wait-timeout 300
+      # A fresh database: the tables and the restricted role the app signs in as.
+      - run: docker compose exec -T app npm run db:migrate
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
       - name: App logs
@@ -130,6 +132,8 @@ jobs:
       - run: chmod -R a+rwX .
       # The image check's browser tests create their user through the dev app container.
       - run: docker compose up -d --build --wait --wait-timeout 300
+      # A fresh database: the tables and the restricted role the app signs in as.
+      - run: docker compose exec -T app npm run db:migrate
       - run: npx playwright install --with-deps chromium
       - run: npm run verify:image
       - name: App logs

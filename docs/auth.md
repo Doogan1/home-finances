@@ -140,7 +140,10 @@ applies and the app is password-only.
   links, the self-linking route (`/link-social`) is disabled, and ID tokens
   posted to the app directly are refused. The link key is the **lower-cased
   Tailscale login** (the token's `email` claim), which is what the Users page of
-  the Tailscale admin console shows. If someone's Tailscale login changes,
+  the Tailscale admin console shows. tsidp sends GitHub and passkey logins with
+  its own host appended (`name@github` arrives as `name@github.idp.<tailnet>.ts.net`);
+  the app removes exactly that suffix, and only when it names the configured
+  issuer, so those people are linked as `name@github` too. If someone's Tailscale login changes,
   relink it.
 - **The database decides the person and the role.** The provider only says who the
   visitor is.

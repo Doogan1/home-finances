@@ -159,6 +159,29 @@ describe("signing in through the OIDC issuer", () => {
     expect(context?.userId).toBe(partnerId);
   });
 
+  // tsidp turns GitHub and passkey logins into an address under its own host:
+  // user@github becomes user@github.<tsidp host>. The link is the console login.
+  it.each(["github", "passkey"])("matches a %s login that tsidp suffixed with its own host", async (kind) => {
+    const { partnerId } = await seed();
+    await linkLogin(owner, { email: "partner@example.test", login: `Partner@${kind}` });
+
+    const host = new URL(issuer.issuer).hostname;
+    const { response, cookie } = await signInWithIssuer(`Partner@${kind}.${host}`);
+
+    expect(response.headers.get("location")).toBe("/");
+    const context = await resolveHousehold({ auth, db: app }, new Headers({ cookie }));
+    expect(context?.userId).toBe(partnerId);
+  });
+
+  it("does not strip a suffix naming any host other than the issuer's", async () => {
+    await seed();
+    await linkLogin(owner, { email: "partner@example.test", login: "partner@github" });
+
+    expectErrorRedirect((await signInWithIssuer("partner@github.idp.elsewhere.ts.net")).response);
+    expectErrorRedirect((await signInWithIssuer("partner@example.test.127.0.0.1")).response);
+    expect(await owner.session.count()).toBe(0);
+  });
+
   it("does not link an unlinked login to a person just because the email matches", async () => {
     await seed();
     // Verified on both sides, so only the no-implicit-linking rule stands in the way.

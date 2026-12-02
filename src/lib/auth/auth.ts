@@ -25,10 +25,17 @@ type AuthDeps = { db: PrismaClient; secret: string; baseURL: string; oidc?: Serv
  * The key an OIDC sign-in is matched on: the ID token's `email` claim (the
  * Tailscale login), lower-cased as `users link` stores it. A missing or
  * malformed login gives "", which Better Auth rejects, so sign-in fails closed.
+ *
+ * tsidp makes GitHub and passkey logins look like addresses by appending its
+ * own host: `user@github` arrives as `user@github.idp.<tailnet>.ts.net`. Only
+ * that exact suffix, naming this issuer, is removed, giving back the login the
+ * admin console shows.
  */
-function loginSubject(email: unknown): string {
+function loginSubject(email: unknown, issuerHost: string): string {
   try {
-    return normalizeLogin(typeof email === "string" ? email : "");
+    const login = normalizeLogin(typeof email === "string" ? email : "");
+    const match = /^([^@]+@(?:github|passkey))\.(.+)$/.exec(login);
+    return match && match[2] === issuerHost ? match[1] : login;
   } catch {
     return "";
   }
@@ -87,6 +94,7 @@ function manualSignInMarker(secure: boolean) {
  * callback `${APP_URL}/api/auth/callback/oidc` with the issuer.
  */
 function oidcPlugin(oidc: NonNullable<ServerConfig["oidc"]>) {
+  const issuerHost = new URL(oidc.issuer).hostname.toLowerCase();
   return genericOAuth({
     config: [
       {
@@ -104,7 +112,7 @@ function oidcPlugin(oidc: NonNullable<ServerConfig["oidc"]>) {
         disableSignUp: true,
         // The link is the login name, not the numeric `sub`: it is what the owner
         // sees in the Tailscale admin console and types into `users link`.
-        accountSubject: ({ profile }) => loginSubject(profile.email),
+        accountSubject: ({ profile }) => loginSubject(profile.email, issuerHost),
       },
     ],
   });

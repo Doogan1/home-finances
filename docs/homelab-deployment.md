@@ -542,7 +542,8 @@ someone who will sign in only through Tailscale. If the existing shared sign-in
 should become yours, `users rename <current-email> --name "<your name>"` (and
 `--email <new>`) changes it in place; household data does not move. Give each
 Tailscale login **exactly as the admin console's Users page shows it** (the app
-lower-cases it when comparing). Keep a password on at least your own sign-in:
+lower-cases it when comparing). A GitHub login is linked as `name@github`, as the
+console shows it, even though tsidp sends it with its own address appended. Keep a password on at least your own sign-in:
 `users unlink` refuses to leave someone with no way in.
 
 ### 6. Check it

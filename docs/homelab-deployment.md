@@ -2,11 +2,15 @@
 
 The app runs on the homelab server (Fedora Server, Docker) and is reachable only
 over Tailscale, at `https://<server>.<your-tailnet>.ts.net`. Nothing is exposed to
-the internet. You deploy from your PC with one command; the server builds and
-runs it.
+the internet. Changes reach `main` only through green pull requests
+([pull-request-workflow.md](pull-request-workflow.md)). The server then deploys
+each new green `main` by itself, once you turn that on (see "How changes reach the
+server"), or you deploy from your PC with one command. Either way the server builds
+and runs it.
 
 ```
-PC ──git archive over ssh──▶ ~/home-finances/releases/<id>   (on the server)
+GitHub ◀──server asks: main's head, CI green? then downloads it── (timer, every 5 min)
+PC ──git archive over ssh──▶ ~/home-finances/releases/<id>   (on the server; manual)
                               └─ release.sh: build ─ back up ─ migrate ─ start ─ check
 Phone/PC ──Tailscale HTTPS──▶ tailscale serve ──▶ 127.0.0.1:3000 (app) ──▶ db
 ```
@@ -212,7 +216,9 @@ for development.
 
 | Do | Command (PC) |
 |---|---|
-| Deploy what is on main | `npm run deploy` (refuses unless main is clean, pushed and CI is green) |
+| See what automatic deploys are doing | `ssh homelab home-finances/hf autodeploy status` |
+| Hold automatic deploys / let them run again | `ssh homelab home-finances/hf autodeploy pause` / `... resume` |
+| Deploy what is on main by hand | `npm run deploy` (refuses unless main is clean, pushed and CI is green) |
 | Deploy before CI finishes | `npm run deploy -- --skip-ci` |
 | Go back one release | `npm run deploy -- --rollback` |
 | Copy backups to this PC | `npm run backup:pull` |
@@ -239,6 +245,75 @@ is safe to repeat). If the app is down meanwhile,
 `ssh homelab home-finances/hf compose up -d --wait app` starts the release
 `current` names. If a deploy reports an error after "Starting the new app"
 succeeded, the release is live and rerunning `npm run deploy` finishes the cleanup.
+
+## How changes reach the server
+
+`main` changes only through pull requests whose CI (`ci-ok`) is green; see
+[pull-request-workflow.md](pull-request-workflow.md). Once automatic deploys are on,
+**merging a PR deploys it**, usually within 15 minutes: CI runs once more on `main`,
+then the server's next check picks it up.
+
+### How it works, and why this way
+
+A systemd user timer on the server (`home-finances-autodeploy.timer`) runs
+`~/home-finances/autodeploy.sh` every five minutes. It:
+
+1. does nothing if `~/home-finances/autodeploy.paused` exists;
+2. asks GitHub's public API which commit `main` is, and stops if that is already live
+   or failed before;
+3. requires that commit's CI run (on `main`, from the push) to have succeeded;
+4. downloads exactly that commit's archive from GitHub over HTTPS and checks it is
+   that commit;
+5. runs its `release.sh`, the same one `npm run deploy` runs: build, back up,
+   migrate, start, health check, and the previous release restarted on failure.
+
+The server only ever **pulls**. GitHub holds no ssh key, no Tailscale key and no
+secret, and nothing new can reach the server. A compromised GitHub Action,
+dependency or fork PR sees only CI's throwaway values. The trust that remains is
+the GitHub account that can merge into `main`, and the ruleset makes even that go
+through green CI. The calls use no token: about 24 of GitHub's 60 anonymous calls
+an hour.
+
+Manual deploys and the timer share a lock (`~/home-finances/deploy.lock`), so they
+never run at the same time.
+
+### Turn it on (you, once)
+
+The release that adds this installs the timer but does not start it.
+
+1. Deploy that release by hand from the PC: `npm run deploy`.
+2. On the server, see what the timer would do, then turn it on:
+   ```
+   ~/home-finances/hf autodeploy run --dry-run
+   systemctl --user enable --now home-finances-autodeploy.timer
+   systemctl --user list-timers home-finances-autodeploy.timer
+   ```
+   The dry run should say that the live release is already `main`'s head, or that
+   it would deploy the newest green commit.
+3. After the next merged PR: `~/home-finances/hf autodeploy status` should show it
+   as `deployed`.
+
+To turn it off for good: `systemctl --user disable --now home-finances-autodeploy.timer`.
+
+### Day to day
+
+| Do | Command (on the server; from the PC prefix `ssh homelab`) |
+|---|---|
+| Status: timer, paused, live, last attempt, failed commits | `home-finances/hf autodeploy status` |
+| Its log | `journalctl --user -u home-finances-autodeploy -n 50` |
+| Hold releases (before a risky merge, while away) | `home-finances/hf autodeploy pause` |
+| Let them run again | `home-finances/hf autodeploy resume` |
+| Try a failed commit again (for example after unlocking the vault) | `home-finances/hf autodeploy retry <full commit id>` |
+| Check now instead of waiting | `home-finances/hf autodeploy run` |
+
+**When a release fails** (migration error, health check, a locked vault), the previous
+release keeps running and that commit is skipped from then on. Fix it with a new PR;
+the next green commit on `main` deploys normally. Use `retry` only if the failure was
+the server's (vault locked, disk full).
+
+**Rolling back** with `npm run deploy -- --rollback` also **pauses** automatic deploys,
+because otherwise the timer would put back the release you just left. Merge a fix,
+then `hf autodeploy resume`.
 
 ## Backups
 

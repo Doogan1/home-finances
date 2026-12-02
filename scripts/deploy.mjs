@@ -2,7 +2,10 @@
 //
 //   npm run deploy                  check, upload this commit, build and start it there
 //   npm run deploy -- --skip-ci     the same without waiting for GitHub's CI result
-//   npm run deploy -- --rollback    go back to the previous release
+//   npm run deploy -- --rollback    go back to the previous release (also pauses automatic deploys)
+//
+// Once automatic deploys are on, the server deploys each green main by itself
+// (deploy/server/autodeploy.sh); this stays the manual path and shares its lock.
 //
 // Runs on the PC. Needs `ssh homelab` to work (see docs/homelab-deployment.md).
 // Only committed files are sent (git archive), so untracked notes and .env never

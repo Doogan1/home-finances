@@ -8,6 +8,7 @@
 #   ~/home-finances/hf prune [--apply]                       (apply backup retention)
 #   ~/home-finances/hf users list | add | link <email> <login> | ...   (the people; see scripts/users.mts)
 #   ~/home-finances/hf preflight                             (the checklist for linking a real bank)
+#   ~/home-finances/hf autodeploy status | pause | resume | retry <commit> | run [--dry-run]
 set -eu
 HF_HOME="${HF_HOME:-$HOME/home-finances}"
 [ -L "$HF_HOME/current" ] || { echo "Nothing is deployed yet." >&2; exit 1; }
@@ -34,8 +35,38 @@ case "$command" in
     exec docker compose run --rm preflight npm run preflight
     ;;
   users) exec docker compose run --rm users npm run users -- "$@" ;;
+  autodeploy)
+    sub="${1:-status}"
+    [ $# -gt 0 ] && shift
+    case "$sub" in
+      status)
+        timer="$(systemctl --user is-enabled home-finances-autodeploy.timer 2>/dev/null)" || timer="${timer:-not installed}"
+        echo "Timer:        $timer"
+        if [ -e "$HF_HOME/autodeploy.paused" ]; then echo "Paused:       yes (hf autodeploy resume)"; else echo "Paused:       no"; fi
+        echo "Live release: $(basename "$(readlink -f "$HF_HOME/current")")"
+        if [ -s "$HF_HOME/autodeploy.last" ]; then echo "Last attempt: $(cat "$HF_HOME/autodeploy.last")"; else echo "Last attempt: none yet"; fi
+        if [ -s "$HF_HOME/autodeploy.failed" ]; then
+          echo "Skipped until retried (hf autodeploy retry <commit>):"
+          sed 's/^/  /' "$HF_HOME/autodeploy.failed"
+        fi
+        echo "Log:          journalctl --user -u home-finances-autodeploy -n 50"
+        ;;
+      pause) touch "$HF_HOME/autodeploy.paused"; echo "Automatic deploys paused." ;;
+      resume) rm -f "$HF_HOME/autodeploy.paused"; echo "Automatic deploys resumed; the next check is within about five minutes." ;;
+      retry)
+        sha="${1:?usage: hf autodeploy retry <full commit id>}"
+        if [ -f "$HF_HOME/autodeploy.failed" ]; then
+          grep -vx "$sha" "$HF_HOME/autodeploy.failed" > "$HF_HOME/autodeploy.failed.new" || true
+          mv "$HF_HOME/autodeploy.failed.new" "$HF_HOME/autodeploy.failed"
+        fi
+        echo "$sha will be tried again at the next check."
+        ;;
+      run) exec sh "$HF_HOME/autodeploy.sh" "$@" ;;
+      *) echo "Usage: hf autodeploy status | pause | resume | retry <commit> | run [--dry-run]" >&2; exit 1 ;;
+    esac
+    ;;
   *)
-    echo "Usage: hf compose <args> | backup | restore <dump> [...] | prune [--apply] | preflight | users <command>" >&2
+    echo "Usage: hf compose <args> | backup | restore <dump> [...] | prune [--apply] | preflight | users <command> | autodeploy <...>" >&2
     exit 1
     ;;
 esac

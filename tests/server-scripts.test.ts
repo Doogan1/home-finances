@@ -49,6 +49,12 @@ describe("server shell scripts", () => {
     expect(hf).toContain('docker compose run --rm preflight npm run preflight -- --backup-age-hours "$age"');
   });
 
+  it("hf users runs the users command in the one-off container and lists it in the usage", () => {
+    const hf = readFileSync("deploy/server/hf.sh", "utf8");
+    expect(hf).toContain('exec docker compose run --rm users npm run users -- "$@"');
+    expect(hf).toMatch(/Usage:.* \| users <command>/);
+  });
+
   it("the autodeploy timer checks every five minutes and runs the installed script", () => {
     const timer = readFileSync("deploy/server/systemd/home-finances-autodeploy.timer", "utf8");
     expect(timer).toMatch(/^OnBootSec=5min$/m);

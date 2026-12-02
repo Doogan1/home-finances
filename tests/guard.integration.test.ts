@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, inject, it, vi } fro
 import type { PrismaClient } from "@/generated/prisma/client";
 import type { Auth } from "@/lib/auth/auth";
 import { createAuth } from "@/lib/auth/auth";
-import { createHouseholdWithOwner } from "../scripts/lib/users.mjs";
+import { addMember, createHouseholdWithOwner } from "../scripts/lib/users.mjs";
 import { createTestClient, truncateAll } from "./helpers/test-db";
 
 // The guards read the current request through next/headers and the shared auth
@@ -48,6 +48,17 @@ beforeEach(async () => {
   state.headers = new Headers();
 });
 
+async function signIn(email: string): Promise<string> {
+  const response = await state.auth.handler(
+    new Request(`${BASE_URL}/api/auth/sign-in/email`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: BASE_URL },
+      body: JSON.stringify({ email, password: PASSWORD }),
+    }),
+  );
+  return response.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
+}
+
 async function signedInCookie(): Promise<{ cookie: string; householdId: string; userId: string }> {
   const { userId, householdId } = await createHouseholdWithOwner(owner, {
     householdName: "Guarded",
@@ -55,15 +66,12 @@ async function signedInCookie(): Promise<{ cookie: string; householdId: string; 
     email: "owner@example.test",
     password: PASSWORD,
   });
-  const response = await state.auth.handler(
-    new Request(`${BASE_URL}/api/auth/sign-in/email`, {
-      method: "POST",
-      headers: { "content-type": "application/json", origin: BASE_URL },
-      body: JSON.stringify({ email: "owner@example.test", password: PASSWORD }),
-    }),
-  );
-  const cookie = response.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
-  return { cookie, householdId, userId };
+  return { cookie: await signIn("owner@example.test"), householdId, userId };
+}
+
+async function memberCookie(householdId: string): Promise<string> {
+  await addMember(owner, { householdId, name: "Member", email: "member@example.test", password: PASSWORD });
+  return signIn("member@example.test");
 }
 
 function mutation(origin?: string): Request {
@@ -85,13 +93,42 @@ describe("requireHousehold", () => {
     const { cookie, userId, householdId } = await signedInCookie();
     state.headers = new Headers({ cookie });
 
-    await expect(requireHousehold()).resolves.toEqual({ userId, householdId, sessionId: expect.any(String) });
+    await expect(requireHousehold()).resolves.toEqual({
+      userId,
+      householdId,
+      sessionId: expect.any(String),
+      role: "OWNER",
+    });
   });
 
   it("requireHouseholdOrRedirect sends anonymous visitors to /login", async () => {
     const { requireHouseholdOrRedirect } = await import("@/lib/auth/household");
 
     await expect(requireHouseholdOrRedirect()).rejects.toThrow("NEXT_REDIRECT:/login");
+  });
+});
+
+describe("role", () => {
+  it("is OWNER for the owner and MEMBER for an added member", async () => {
+    const { requireHousehold } = await import("@/lib/auth/household");
+    const { cookie, householdId } = await signedInCookie();
+    state.headers = new Headers({ cookie });
+    expect((await requireHousehold()).role).toBe("OWNER");
+
+    state.headers = new Headers({ cookie: await memberCookie(householdId) });
+    expect((await requireHousehold()).role).toBe("MEMBER");
+  });
+
+  it("assertOwner returns the owner's context and refuses a member", async () => {
+    const { requireHousehold, assertOwner, ForbiddenError } = await import("@/lib/auth/household");
+    const { cookie, householdId } = await signedInCookie();
+    state.headers = new Headers({ cookie });
+    const ownerContext = await requireHousehold();
+    expect(assertOwner(ownerContext)).toBe(ownerContext);
+
+    state.headers = new Headers({ cookie: await memberCookie(householdId) });
+    const memberContext = await requireHousehold();
+    expect(() => assertOwner(memberContext)).toThrow(ForbiddenError);
   });
 });
 
@@ -122,7 +159,7 @@ describe("authorizeMutation", () => {
 
     const result = await authorizeMutation(mutation(BASE_URL));
 
-    expect(result).toEqual({ ok: true, context: { userId, householdId, sessionId: expect.any(String) } });
+    expect(result).toEqual({ ok: true, context: { userId, householdId, sessionId: expect.any(String), role: "OWNER" } });
   });
 });
 

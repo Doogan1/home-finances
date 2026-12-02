@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { SignOutButton } from "@/app/sign-out-button";
 import { NavIcon, type NavIconName } from "./nav-icons";
 
@@ -21,6 +21,7 @@ const SECONDARY: readonly Item[] = [
   { href: "/spending", label: "Spending", icon: "spending" },
   { href: "/connections", label: "Connections", icon: "connections" },
   { href: "/accounts/balances", label: "Update balances", icon: "balances" },
+  { href: "/people", label: "People", icon: "accounts" },
 ];
 const ITEMS = [...PRIMARY, ...SECONDARY];
 
@@ -31,14 +32,19 @@ function currentHref(pathname: string | null): string | null {
   return matches.sort((a, b) => b.href.length - a.href.length)[0]?.href ?? null;
 }
 
-export function NavWithPath() {
+type SlotProps = {
+  /** "Signed in as ...", rendered on the server (see MainNav). */
+  signedInAs?: ReactNode;
+};
+
+export function NavWithPath({ signedInAs }: SlotProps) {
   const pathname = usePathname();
   // Nothing to navigate to before signing in. Unmounting also closes the More
   // sheet, so it is not still open after signing out and in again.
-  return pathname === "/login" ? null : <NavShell pathname={pathname} />;
+  return pathname === "/login" ? null : <NavShell pathname={pathname} signedInAs={signedInAs} />;
 }
 
-export function NavShell({ pathname }: { pathname: string | null }) {
+export function NavShell({ pathname, signedInAs }: SlotProps & { pathname: string | null }) {
   const [open, setOpen] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
 
@@ -79,6 +85,7 @@ export function NavShell({ pathname }: { pathname: string | null }) {
       <div id="nav-more" className="nav-more" data-open={open}>
         <NavList items={SECONDARY} current={current} onNavigate={close} />
         <div className="nav-signout">
+          {signedInAs}
           <SignOutButton />
         </div>
       </div>

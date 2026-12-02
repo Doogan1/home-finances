@@ -68,19 +68,19 @@ Run in a real terminal (the password is typed at a hidden prompt; it is never an
 argument, environment variable or file):
 
 ```bash
-docker compose exec app npm run auth:bootstrap
+docker compose exec app npm run users -- init     # (auth:bootstrap still works)
 ```
 
 It creates the household and its first member (the owner). It refuses to run if
 a household already exists. To add another person to the same household:
 
 ```bash
-docker compose exec app npm run auth:bootstrap -- --add-member
+docker compose exec app npm run users -- add
 ```
 
 Passwords must be 12–128 characters. There is no default password and no
-password-reset flow; to change a password, delete the user's `AuthAccount` and
-`User` rows and add them again (a reset command is out of scope for now).
+self-service reset; to change one, run `users set-password <email>` (see
+"Linking people" below).
 
 ## Cookies and sessions
 
@@ -106,6 +106,95 @@ dodge it by inventing addresses), with the cost that someone hammering the login
 page can lock the owner out for up to a minute. When a trusted reverse proxy is
 added (see the future-deployment notes in Task 7), configure
 `advanced.ipAddress` with that proxy's address header.
+
+## Signing in with Tailscale (OIDC)
+
+Optional. With it, a person on your tailnet opens the app already signed in as
+themselves; the password stays as the way in for anyone not on Tailscale and as
+the fallback if the identity provider is down. With the `OIDC_*` settings unset,
+which is the default for development and any other deployment, nothing here
+applies and the app is password-only.
+
+### How it works
+
+- The provider is Tailscale's `tsidp`, an OpenID Connect (OIDC) server that runs
+  on your tailnet and tells the app which Tailscale user a browser belongs to. The
+  app is generic about it: any OIDC provider that issues an ID token with an
+  `email` claim works. Settings (all four unset means off):
+
+  | Variable | Meaning |
+  | --- | --- |
+  | `OIDC_ISSUER` | The provider's address, `https://`, no trailing slash. Plain `http://` only for `localhost`. |
+  | `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | From registering the app as a client in the provider. Required once the issuer is set; the app refuses to start without them. |
+  | `OIDC_PROVIDER_NAME` | The label in "Sign in with …". Defaults to "Tailscale". |
+
+  The redirect URI to register is `${APP_URL}/api/auth/callback/oidc`.
+- **Automatic sign-in.** A page request with no session cookie is sent to
+  `/api/sign-in/auto`, which sends the browser to the provider; it recognizes the
+  tailnet user and sends the browser straight back, signed in, to the page
+  that was asked for. A normal Better Auth session (7 days, same cookie) results,
+  so every guard described above works unchanged.
+- **Links decide who gets in.** A Tailscale login reaches the app only if an
+  owner linked it to a person on the command line. Being on the tailnet grants
+  nothing. Sign-in never creates a person, an email that merely matches never
+  links, the self-linking route (`/link-social`) is disabled, and ID tokens
+  posted to the app directly are refused. The link key is the **lower-cased
+  Tailscale login** (the token's `email` claim), which is what the Users page of
+  the Tailscale admin console shows. If someone's Tailscale login changes,
+  relink it.
+- **The database decides the person and the role.** The provider only says who the
+  visitor is.
+
+### Linking people: the `users` command
+
+```bash
+docker compose exec app npm run users -- <subcommand>      # development
+~/home-finances/hf users <subcommand>                      # the server
+```
+
+Run it in a real terminal; passwords are typed at a hidden prompt, never given as
+arguments.
+
+| Subcommand | Does |
+| --- | --- |
+| `init` | Create the household and its owner (what `auth:bootstrap` did; that name still works). |
+| `add [--no-password]` | Add a member. `--no-password` is for someone who signs in only through Tailscale. |
+| `list` | People, roles, how each can sign in, linked login. Shows no secrets. |
+| `rename <email> [--name <name>] [--email <new>]` | Change a person's name and/or email. |
+| `link <email> <tailscale-login>` | Link a Tailscale login to a person. Refuses a login already linked to someone else. Relinking to a different login signs that person out everywhere. |
+| `unlink <email>` | Remove the link and sign that person out everywhere. Refuses if they have no password or no link. |
+| `set-password <email>` | Set or replace a password. |
+
+Passwords are 12–128 characters. A person always keeps at least one way to sign
+in, which is why `unlink` refuses when there is no password.
+
+### Signing out, and when it does not sign you in
+
+Signing out deletes the session and sets a cookie, `hf_manual_signin`, for 30
+days. While it is there that browser goes to the login page instead of being
+signed in again, which is what makes signing out (and signing in as someone else)
+possible. The login page then shows **Sign in with Tailscale**; using it clears
+the cookie. The provider has no sign-out of its own, so it is not touched.
+
+### Messages on the login page
+
+| Message | Meaning and what to do |
+| --- | --- |
+| "Your Tailscale account isn't set up for Home Finances." | The login is not linked. Run `users list`, then `users link <email> <login>` with the login exactly as the admin console shows it. |
+| "Tailscale sign-in isn't available right now." | The provider could not be reached or its settings could not be read. The password form still works. See "Troubleshooting" in [homelab-deployment.md](homelab-deployment.md#tailscale-sign-in-tsidp). |
+| "Tailscale sign-in didn't work." | Anything else: a wrong client secret, a redirect URI that was not registered, an expired attempt. The app's logs say which; secrets are never logged. |
+
+The failure always lands on the login page and never starts another redirect, so
+a broken provider cannot cause a redirect loop.
+
+### Why not Tailscale Serve identity headers
+
+`tailscale serve` can add `Tailscale-User-Login` headers, but they can be trusted
+only if nothing except Serve can reach the app. Other containers and host-network
+services on the server can reach `127.0.0.1:3000` and could forge them. OIDC ID
+tokens are signed, so a local process cannot fake one, and the app keeps its
+address (which Plaid's OAuth redirect depends on). The password path is the
+backstop if tsidp, which is experimental, breaks.
 
 ## Tests
 

@@ -73,6 +73,13 @@ services:
       PLAID_CLIENT_ID: ${PLAID_CLIENT_ID:-}
       PLAID_SECRET: ${PLAID_SECRET:-}
       PLAID_REDIRECT_URI: ${PLAID_REDIRECT_URI:-}
+      # Per-person sign-in through an OIDC provider (Tailscale's tsidp). All empty
+      # means password sign-in only. See "Tailscale sign-in (tsidp)" in
+      # docs/homelab-deployment.md.
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_PROVIDER_NAME: ${OIDC_PROVIDER_NAME:-}
     ports:
       # Loopback only. `tailscale serve` is the way in, with HTTPS.
       - "127.0.0.1:3000:3000"
@@ -100,6 +107,19 @@ services:
     profiles: [ops]
     image: home-finances-tools:${RELEASE:?set by deploy/server/env.sh}
     command: ["npm", "run", "preflight"]
+    environment: *app-env
+    depends_on:
+      db:
+        condition: service_healthy
+    logging: *logging
+
+  # One-off: ~/home-finances/hf users <command>. Lists people, links Tailscale
+  # logins, sets passwords (scripts/users.mts). It connects as the app does and
+  # asks for passwords at a hidden prompt; none are passed in.
+  users:
+    profiles: [ops]
+    image: home-finances-tools:${RELEASE:?set by deploy/server/env.sh}
+    command: ["npm", "run", "users", "--"]
     environment: *app-env
     depends_on:
       db:

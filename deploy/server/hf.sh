@@ -6,6 +6,7 @@
 #   ~/home-finances/hf backup                                (encrypted backup now)
 #   ~/home-finances/hf restore <dump> [--target <db>] [--replace-live --confirm home_finances]
 #   ~/home-finances/hf prune [--apply]                       (apply backup retention)
+#   ~/home-finances/hf users list | add | link <email> <login> | ...   (the people; see scripts/users.mts)
 #   ~/home-finances/hf preflight                             (the checklist for linking a real bank)
 #   ~/home-finances/hf autodeploy status | pause | resume | retry <commit> | run [--dry-run]
 set -eu
@@ -33,6 +34,7 @@ case "$command" in
     fi
     exec docker compose run --rm preflight npm run preflight
     ;;
+  users) exec docker compose run --rm users npm run users -- "$@" ;;
   autodeploy)
     sub="${1:-status}"
     [ $# -gt 0 ] && shift
@@ -64,7 +66,7 @@ case "$command" in
     esac
     ;;
   *)
-    echo "Usage: hf compose <args> | backup | restore <dump> [...] | prune [--apply] | preflight | autodeploy <...>" >&2
+    echo "Usage: hf compose <args> | backup | restore <dump> [...] | prune [--apply] | preflight | users <command> | autodeploy <...>" >&2
     exit 1
     ;;
 esac

@@ -207,4 +207,63 @@ describe("getServerConfig", () => {
       expect(message).not.toContain(otherKey);
     });
   });
+  describe("OIDC sign-in", () => {
+    const oidcEnv = {
+      ...validEnv,
+      OIDC_ISSUER: "https://idp.example.test/",
+      OIDC_CLIENT_ID: "abc",
+      OIDC_CLIENT_SECRET: "def-secret-value",
+    };
+
+    function messageFor(env: Record<string, string>) {
+      try {
+        getServerConfig(env);
+      } catch (error) {
+        expect((error as Error).name).toBe("ConfigError");
+        return String((error as Error).message);
+      }
+      return "";
+    }
+
+    it("is null when no OIDC variable is set", () => {
+      expect(getServerConfig(validEnv).oidc).toBeNull();
+    });
+
+    it("reads the settings, defaults the name and drops a trailing slash", () => {
+      expect(getServerConfig(oidcEnv).oidc).toEqual({
+        issuer: "https://idp.example.test",
+        clientId: "abc",
+        clientSecret: "def-secret-value",
+        providerName: "Tailscale",
+      });
+    });
+
+    it("lets OIDC_PROVIDER_NAME override the name", () => {
+      const config = getServerConfig({ ...oidcEnv, OIDC_PROVIDER_NAME: "Example" });
+      expect(config.oidc?.providerName).toBe("Example");
+    });
+
+    it("requires the client id and secret when the issuer is set", () => {
+      expect(messageFor(without(oidcEnv, "OIDC_CLIENT_ID"))).toContain("OIDC_CLIENT_ID");
+      const noSecret = messageFor(without(oidcEnv, "OIDC_CLIENT_SECRET"));
+      expect(noSecret).toContain("OIDC_CLIENT_SECRET");
+      expect(noSecret).not.toContain("def-secret-value");
+    });
+
+    it("rejects an http issuer that is not localhost, and allows 127.0.0.1", () => {
+      expect(messageFor({ ...oidcEnv, OIDC_ISSUER: "http://idp.example.test" })).toContain("OIDC_ISSUER");
+      expect(getServerConfig({ ...oidcEnv, OIDC_ISSUER: "http://127.0.0.1:9999" }).oidc?.issuer).toBe(
+        "http://127.0.0.1:9999",
+      );
+    });
+
+    it("rejects an issuer with a query or fragment", () => {
+      expect(messageFor({ ...oidcEnv, OIDC_ISSUER: "https://idp.example.test/?a=1" })).toContain("OIDC_ISSUER");
+      expect(messageFor({ ...oidcEnv, OIDC_ISSUER: "https://idp.example.test/#x" })).toContain("OIDC_ISSUER");
+    });
+
+    it("rejects a provider name over 40 characters", () => {
+      expect(messageFor({ ...oidcEnv, OIDC_PROVIDER_NAME: "x".repeat(41) })).toContain("OIDC_PROVIDER_NAME");
+    });
+  });
 });

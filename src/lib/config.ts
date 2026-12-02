@@ -22,6 +22,10 @@ const HINTS = {
     "must be comma-separated id:key pairs (32 random bytes as base64), with ids different from each other and from the current key",
   AUTH_SECRET: "must be at least 32 characters",
   APP_URL: "must be an http(s) URL",
+  OIDC_ISSUER: "must be an https:// URL (http only for localhost)",
+  OIDC_CLIENT_ID: "is required when OIDC_ISSUER is set",
+  OIDC_CLIENT_SECRET: "is required when OIDC_ISSUER is set",
+  OIDC_PROVIDER_NAME: "must be 1-40 characters",
 } as const;
 
 // Padded standard base64 of exactly 32 bytes is 44 chars ending in a single "=".
@@ -66,6 +70,23 @@ function isAcceptableRedirectUri(value: string, plaidEnv: "sandbox" | "productio
   return url.protocol === "http:" && localhost && plaidEnv === "sandbox";
 }
 
+/**
+ * The sign-in provider's issuer URL is where the app sends people (and its
+ * client secret) to authenticate, so it must be https, or plain http on
+ * localhost for tests. A query or fragment would corrupt discovery URLs.
+ */
+function isAcceptableIssuer(value: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  if (url.search || url.hash || url.username || url.password || /\s/.test(value)) return false;
+  if (url.protocol === "https:") return true;
+  return url.protocol === "http:" && (url.hostname === "localhost" || url.hostname === "127.0.0.1");
+}
+
 const envSchema = z
   .object({
     DATABASE_URL: z.string().regex(/^postgres(ql)?:\/\/\S+$/),
@@ -79,6 +100,10 @@ const envSchema = z
     TOKEN_ENCRYPTION_RETIRED_KEYS: z.string().optional(),
     AUTH_SECRET: z.string().min(32),
     APP_URL: z.string().regex(/^https?:\/\/\S+$/),
+    OIDC_ISSUER: z.string().optional(),
+    OIDC_CLIENT_ID: z.string().min(1).optional(),
+    OIDC_CLIENT_SECRET: z.string().min(1).optional(),
+    OIDC_PROVIDER_NAME: z.string().min(1).max(40).optional(),
   })
   .superRefine((env, ctx) => {
     // Plaid credentials are optional until the Plaid client is wired up
@@ -100,6 +125,14 @@ const envSchema = z
     if (env.PLAID_REDIRECT_URI && !isAcceptableRedirectUri(env.PLAID_REDIRECT_URI, env.PLAID_ENV)) {
       ctx.addIssue({ code: "custom", path: ["PLAID_REDIRECT_URI"] });
     }
+    // Per-person sign-in is optional, but a half-configured provider is a mistake.
+    if (env.OIDC_ISSUER || env.OIDC_CLIENT_ID || env.OIDC_CLIENT_SECRET) {
+      if (!env.OIDC_ISSUER || !isAcceptableIssuer(env.OIDC_ISSUER)) {
+        ctx.addIssue({ code: "custom", path: ["OIDC_ISSUER"] });
+      }
+      if (!env.OIDC_CLIENT_ID) ctx.addIssue({ code: "custom", path: ["OIDC_CLIENT_ID"] });
+      if (!env.OIDC_CLIENT_SECRET) ctx.addIssue({ code: "custom", path: ["OIDC_CLIENT_SECRET"] });
+    }
   });
 
 export type ServerConfig = {
@@ -109,6 +142,8 @@ export type ServerConfig = {
   plaidEnv: "sandbox" | "production";
   plaid: { clientId: string; secret: string } | null;
   plaidRedirectUri: string | null;
+  /** Sign-in through an OpenID Connect provider (Tailscale's tsidp); null when not configured. */
+  oidc: { issuer: string; clientId: string; clientSecret: string; providerName: string } | null;
   tokenEncryption: {
     key: Buffer;
     keyId: string;
@@ -156,6 +191,15 @@ export function getServerConfig(
         ? { clientId: e.PLAID_CLIENT_ID, secret: e.PLAID_SECRET }
         : null,
     plaidRedirectUri: e.PLAID_REDIRECT_URI ?? null,
+    oidc:
+      e.OIDC_ISSUER && e.OIDC_CLIENT_ID && e.OIDC_CLIENT_SECRET
+        ? {
+            issuer: e.OIDC_ISSUER.replace(/\/+$/, ""),
+            clientId: e.OIDC_CLIENT_ID,
+            clientSecret: e.OIDC_CLIENT_SECRET,
+            providerName: e.OIDC_PROVIDER_NAME ?? "Tailscale",
+          }
+        : null,
     tokenEncryption: {
       key: Buffer.from(e.TOKEN_ENCRYPTION_KEY, "base64"),
       keyId: e.TOKEN_ENCRYPTION_KEY_ID,

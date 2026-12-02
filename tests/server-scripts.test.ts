@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-const SCRIPTS = ["env.sh", "hf.sh", "backup.sh", "release.sh"].map((f) => `deploy/server/${f}`);
+const SCRIPTS = ["env.sh", "hf.sh", "backup.sh", "release.sh", "autodeploy.sh"].map((f) => `deploy/server/${f}`);
 
 describe("server shell scripts", () => {
   it.each(SCRIPTS)("%s is valid POSIX sh with LF line endings", (file) => {
@@ -47,6 +47,48 @@ describe("server shell scripts", () => {
     const hf = readFileSync("deploy/server/hf.sh", "utf8");
     expect(hf).toContain('"$HF_HOME"/backups/*.dump.age');
     expect(hf).toContain('docker compose run --rm preflight npm run preflight -- --backup-age-hours "$age"');
+  });
+
+  it("the autodeploy timer checks every five minutes and runs the installed script", () => {
+    const timer = readFileSync("deploy/server/systemd/home-finances-autodeploy.timer", "utf8");
+    expect(timer).toMatch(/^OnBootSec=5min$/m);
+    expect(timer).toMatch(/^OnUnitActiveSec=5min$/m);
+    expect(timer).toMatch(/^WantedBy=timers\.target$/m);
+    const service = readFileSync("deploy/server/systemd/home-finances-autodeploy.service", "utf8");
+    expect(service).toMatch(/^Type=oneshot$/m);
+    expect(service).toMatch(/^ExecStart=%h\/home-finances\/autodeploy\.sh$/m);
+  });
+
+  it("release.sh installs the autodeploy timer but nothing in deploy/ ever turns it on", () => {
+    const release = readFileSync("deploy/server/release.sh", "utf8");
+    expect(release).toContain('install -m 700 ./deploy/server/autodeploy.sh "$HF_HOME/autodeploy.sh"');
+    expect(release).toContain("home-finances-autodeploy.service ./deploy/server/systemd/home-finances-autodeploy.timer");
+    for (const file of SCRIPTS) {
+      const text = readFileSync(file, "utf8");
+      // `is-enabled` (hf autodeploy status) only reads the state.
+      expect(text, file).not.toMatch(/\benable\b[^\n]*home-finances-autodeploy/);
+    }
+  });
+
+  it("release.sh takes the deploy lock before it changes anything, unless the caller holds it", () => {
+    const release = readFileSync("deploy/server/release.sh", "utf8");
+    expect(release).toContain('if [ "${HF_DEPLOY_LOCK_HELD:-}" != 1 ]; then');
+    expect(release).toContain('exec 7> "$HF_HOME/deploy.lock"');
+    expect(release.indexOf("flock -n 7")).toBeGreaterThan(0);
+    expect(release.indexOf("flock -n 7")).toBeLessThan(release.indexOf('if [ "${1:-}" = "--rollback" ]'));
+    expect(release.indexOf("flock -n 7")).toBeLessThan(release.indexOf("Building the images"));
+  });
+
+  it("a rollback pauses automatic deploys, so the timer does not redeploy what was rolled back", () => {
+    const release = readFileSync("deploy/server/release.sh", "utf8");
+    const rollback = release.slice(release.indexOf('if [ "${1:-}" = "--rollback" ]'), release.indexOf('id="${1:?'));
+    expect(rollback).toContain('touch "$HF_HOME/autodeploy.paused"');
+  });
+
+  it("hf autodeploy can show, pause, resume, retry and run", () => {
+    const hf = readFileSync("deploy/server/hf.sh", "utf8");
+    for (const sub of ["status)", "pause)", "resume)", "retry)", "run)"]) expect(hf).toContain(sub);
+    expect(hf).toContain('exec sh "$HF_HOME/autodeploy.sh" "$@"');
   });
 
   it("env.sh names the production project, file and env file", () => {

@@ -70,7 +70,8 @@ by the Docker build. Steps: [docs/local-development.md](docs/local-development.m
 | [docs/transaction-sync.md](docs/transaction-sync.md) | how a sync stays all-or-nothing, and how to inspect it |
 | [docs/local-https.md](docs/local-https.md) | serving the app over https on your own computer (required for real OAuth banks) |
 | [docs/future-deployment.md](docs/future-deployment.md) | what must be true **before** this is ever hosted (nothing has been deployed or approved) |
-| [docs/homelab-deployment.md](docs/homelab-deployment.md) | **running it on the homelab server**: first-time setup, `npm run deploy`, rollback, encrypted backups and restore |
+| [docs/homelab-deployment.md](docs/homelab-deployment.md) | **running it on the homelab server**: first-time setup, automatic deploys of green `main`, `npm run deploy`, rollback, encrypted backups and restore |
+| [docs/pull-request-workflow.md](docs/pull-request-workflow.md) | **how changes reach `main`**: pull requests, the CI gate (`ci-ok`), and the GitHub settings that enforce it |
 
 ## Prerequisites
 

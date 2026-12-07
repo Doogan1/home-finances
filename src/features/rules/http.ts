@@ -31,6 +31,7 @@ const STATUS: Record<RuleErrorCode, number> = {
   move_out_of_range: 400,
   question_not_found: 409,
   rate_income_only: 400,
+  pay_mode_bills_only: 400,
   rate_needs_rate: 400,
   rate_needs_one_account: 400,
 };

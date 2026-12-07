@@ -89,7 +89,12 @@ test("Home shows each account's forecast, what needs attention and the next 7 da
 
   const attention = page.getByRole("region", { name: "Needs attention" });
   await expect(attention).toContainText(`E2E Home Spend goes below its cushion on ${shown(plusDays(now, 5))}`);
-  await expect(attention).toContainText("E2E Home Paycheck");
+  // The big bill is paid by hand, so it is listed until it is paid; "I paid it" takes it off (a paid bill still counts ahead).
+  const big = attention.getByRole("listitem").filter({ hasText: "Pay soon: E2E Home Big bill" });
+  await expect(big).toContainText(`$2,500.00 from E2E Home Spend, due ${shown(plusDays(now, 5))}`);
+  await big.getByRole("button", { name: "I paid it" }).click();
+  await expect(big).toHaveCount(0);
+  await expect(forecast.locator("figcaption")).toContainText(`Lowest $200.00 on ${shown(plusDays(now, 5))}`);
   // A seeded bank waits for a new sign-in: Home says so and links to fix it.
   const signIn = attention.getByRole("listitem").filter({ hasText: "E2E Needs Sign-in Bank needs you to sign in again" });
   await expect(signIn.getByRole("link", { name: "Reconnect" })).toHaveAttribute("href", "/connections");
@@ -176,4 +181,40 @@ test("Home shows each account's forecast, what needs attention and the next 7 da
   await expect(day).toHaveAttribute("aria-valuetext", /E2E Home Spend \$2,000\.00/);
   await savingsLine.click();
   await expect(day).toHaveAttribute("aria-valuetext", /E2E Home Savings \$500\.00/);
+});
+
+test("a manual bill is listed on Home until it is marked autopay on Bills & income", async ({ page }) => {
+  await signInViaApi(page);
+  await page.goto("/");
+  const headers = { origin: new URL(page.url()).origin };
+  const post = (url: string, data: unknown) => page.request.post(url, { headers, data });
+  expect((await post("/api/household/time-zone", { timeZone: ZONE })).ok()).toBe(true);
+  const created = await post("/api/accounts", { name: "E2E Pay Spend", kind: "checking" });
+  expect(created.status()).toBe(201);
+  const spend = ((await created.json()) as { id: string }).id;
+  const now = today();
+  expect((await post("/api/balances", { asOfDate: now, entries: [{ accountId: spend, balance: "900" }] })).ok()).toBe(true);
+  const water = await post("/api/rules", {
+    kind: "BILL",
+    name: "E2E Pay Water",
+    amount: "40",
+    schedule: { recurrence: "ONCE", anchorDate: plusDays(now, 10) },
+    allocations: [{ accountId: spend, mode: "REMAINDER" }],
+  });
+  expect(water.status()).toBe(201);
+
+  await page.goto("/");
+  const attention = page.getByRole("region", { name: "Needs attention" });
+  await expect(attention).toContainText(`Pay soon: E2E Pay Water, $40.00 from E2E Pay Spend, due ${shown(plusDays(now, 10))}`);
+
+  await page.goto("/bills");
+  const toggle = page.getByRole("button", { name: "E2E Pay Water is paid by autopay" });
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect(toggle).toHaveText("Manual");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(toggle).toHaveText("Autopay");
+
+  await page.goto("/");
+  await expect(page.getByRole("region", { name: "Needs attention" })).not.toContainText("E2E Pay Water");
 });

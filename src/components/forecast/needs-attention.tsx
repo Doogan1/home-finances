@@ -1,10 +1,11 @@
 import Link from "next/link";
-import { ESTIMATE_DAYS, attentionCount, type Attention, type LowBalance } from "@/features/forecast/attention";
+import { attentionCount, type Attention, type DueBill, type LowBalance, type MissingPayment } from "@/features/forecast/attention";
 import type { MatchQuestion } from "@/features/payments/queries";
 import { formatIsoDate } from "@/features/rules/summary";
 import { MatchQuestionItem, matchKey } from "../payments/match-question";
 import { ClearQuestionItem, clearKey } from "./did-it-clear";
-import { money } from "./money";
+import { MarkButtons } from "./mark-buttons";
+import { money, signedMoney } from "./money";
 import { occurrenceHref } from "./occurrence-link";
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -14,6 +15,37 @@ function describeLow(low: LowBalance): string {
   if (low.firstBelowCushion) parts.push(`below its cushion on ${formatIsoDate(low.firstBelowCushion)} (${plural(low.daysBelowCushion, "day")})`);
   if (low.firstBelowZero) parts.push(`below zero on ${formatIsoDate(low.firstBelowZero)} (${plural(low.daysBelowZero, "day")})`);
   return `${low.account.name} goes ${parts.join(" and ")}; lowest ${money(low.lowest.cents)} on ${formatIsoDate(low.lowest.date)}.`;
+}
+
+const PAID = { status: "PAID", label: "I paid it" } as const;
+const ARRIVED = { status: "PAID", label: "It arrived" } as const;
+const SKIP = { status: "SKIPPED", label: "Skip it" } as const;
+
+/** A manual bill to pay: due within two weeks, or past due. */
+function DueItem({ due }: { due: DueBill }) {
+  const o = due.occurrence;
+  return (
+    <li className={due.overdue ? "attention-due attention-overdue" : "attention-due"}>
+      {due.overdue ? "Overdue" : "Pay soon"}: <Link href={occurrenceHref(o.ruleId, o.scheduledOn, "/")}>{o.ruleName}</Link>,{" "}
+      {money(due.cents)}
+      {due.estimated && <span className="estimate"> (estimate)</span>} from {due.accounts.map((a) => a.name).join(" and ")},{" "}
+      {due.overdue ? "was due" : "due"} {formatIsoDate(o.date)}. <MarkButtons ruleId={o.ruleId} scheduledOn={o.scheduledOn} marks={[PAID]} />
+    </li>
+  );
+}
+
+/** Nothing from the bank for an autopay bill or an income, a few days after its date. */
+function MissingItem({ missing }: { missing: MissingPayment }) {
+  const o = missing.occurrence;
+  const income = o.kind === "INCOME";
+  return (
+    <li>
+      {income ? "No deposit found for" : "No payment found for"}{" "}
+      <Link href={occurrenceHref(o.ruleId, o.scheduledOn, "/")}>{o.ruleName}</Link>, {signedMoney(missing.cents)}{" "}
+      {income ? "into" : "from"} {missing.account.name} on {formatIsoDate(o.date)}.{" "}
+      <MarkButtons ruleId={o.ruleId} scheduledOn={o.scheduledOn} marks={[income ? ARRIVED : PAID, SKIP]} />
+    </li>
+  );
 }
 
 /** Home asks about this many payments; the rest wait on Transactions. */
@@ -44,6 +76,9 @@ export function NeedsAttention({
   }
   return (
     <ul className="attention">
+      {attention.dueManual.map((due) => (
+        <DueItem key={`due-${due.occurrence.ruleId}-${due.occurrence.scheduledOn}`} due={due} />
+      ))}
       {banks.map((bank) => (
         <li key={`bank-${bank.connectionId}`}>
           {bank.text}{" "}
@@ -76,19 +111,9 @@ export function NeedsAttention({
           {describeLow(low)}
         </li>
       ))}
-      {attention.estimates.length > 0 && (
-        <li key="estimates">
-          Estimates due in the next {ESTIMATE_DAYS} days:
-          <ul>
-            {attention.estimates.map((o) => (
-              <li key={`${o.ruleId}-${o.scheduledOn}`}>
-                {formatIsoDate(o.date)} <Link href={occurrenceHref(o.ruleId, o.scheduledOn, "/")}>{o.ruleName}</Link>{" "}
-                <span className="estimate">{money(o.amount)}</span>
-              </li>
-            ))}
-          </ul>
-        </li>
-      )}
+      {attention.noPayment.map((missing) => (
+        <MissingItem key={`missing-${missing.occurrence.ruleId}-${missing.occurrence.scheduledOn}-${missing.account.id}`} missing={missing} />
+      ))}
       {attention.didItClear.map((q) => (
         <ClearQuestionItem key={clearKey(q)} question={q} back="/" />
       ))}

@@ -80,6 +80,7 @@ const { POST: archiveRule } = await import("@/app/api/rules/[id]/archive/route")
 const { POST: saveEdit } = await import("@/app/api/rules/[id]/occurrences/[date]/route");
 const { POST: resetEdit } = await import("@/app/api/rules/[id]/occurrences/[date]/reset/route");
 const { POST: clearAnswer } = await import("@/app/api/rules/[id]/occurrences/[date]/clear/route");
+const { POST: markOccurrence } = await import("@/app/api/rules/[id]/occurrences/[date]/mark/route");
 const { POST: recordBalances } = await import("@/app/api/balances/route");
 const { POST: setTimeZone } = await import("@/app/api/household/time-zone/route");
 
@@ -150,6 +151,28 @@ describe("occurrence routes", () => {
     expect((await resetEdit(post({}), at(id, "2026-12-01"))).status).toBe(401);
   });
 
+  it("marks a date Paid or Skipped from Home, keeping its amount, move and note", async () => {
+    const { id } = await seedBill();
+    await saveEdit(post({ status: "CONFIRMED", confirmedAmount: "1900", movedTo: "2026-12-02", note: "statement" }), at(id, "2026-12-01"));
+    const marked = await markOccurrence(post({ status: "PAID" }), at(id, "2026-12-01"));
+    expect(marked.status).toBe(200);
+    expect(await json(marked)).toEqual({ ok: true });
+    const [row] = await owner.occurrenceOverride.findMany({ where: { ruleId: id } });
+    expect(row).toMatchObject({ status: "PAID", movedTo: new Date("2026-12-02T00:00:00Z"), note: "statement" });
+    expect(row.confirmedAmount?.toFixed()).toBe("1900");
+
+    expect(await json(await markOccurrence(post({ status: "SKIPPED" }), at(id, "2027-01-01")))).toEqual({ ok: true });
+    expect((await owner.occurrenceOverride.findMany({ where: { ruleId: id, scheduledOn: new Date("2027-01-01T00:00:00Z") } }))[0].status).toBe("SKIPPED");
+
+    for (const body of [{}, { status: "PLANNED" }, { status: "PAID", note: "x" }]) {
+      expect((await markOccurrence(post(body), at(id, "2026-12-01"))).status).toBe(400);
+    }
+    expect((await markOccurrence(post({ status: "PAID" }), at(id, "2026-12-02"))).status).toBe(404);
+    expect((await markOccurrence(post({ status: "PAID" }, "https://evil.example"), at(id, "2026-12-01"))).status).toBe(403);
+    await seedBill("other@example.test");
+    expect((await markOccurrence(post({ status: "PAID" }), at(id, "2026-12-01"))).status).toBe(404);
+  });
+
   it("answers Did it clear?, which Update balances counts first", async () => {
     const { householdId } = await signIn("owner@example.test");
     const spend = await account(householdId, "Ally Spend");
@@ -157,7 +180,14 @@ describe("occurrence routes", () => {
     const today = todayIn("America/New_York");
     const yesterday = addDays(today, -1);
     const bill = await createRule(
-      post({ kind: "BILL", name: "Electric", amount: "400", schedule: { recurrence: "ONCE", anchorDate: yesterday }, allocations: [{ accountId: spend, mode: "REMAINDER" }] }),
+      post({
+        kind: "BILL",
+        name: "Electric",
+        amount: "400",
+        payMode: "AUTOPAY", // a manual bill is listed as due instead
+        schedule: { recurrence: "ONCE", anchorDate: yesterday },
+        allocations: [{ accountId: spend, mode: "REMAINDER" }],
+      }),
     );
     const { id } = (await json(bill)) as { id: string };
 

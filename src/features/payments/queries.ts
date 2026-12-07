@@ -1,5 +1,6 @@
 import "server-only";
 import type { PlaidEnvironment, Prisma, PrismaClient } from "@/generated/prisma/client";
+import { claimKey } from "@/features/forecast/engine";
 import { occurrencesBetween, type ForecastOverride } from "@/features/forecast/occurrences";
 import { listHouseholdOverrides, listRules, type RuleView } from "@/features/rules/queries";
 import { splitAmount } from "@/features/rules/splits";
@@ -148,6 +149,7 @@ export function matchRules(
       versions: r.versions,
       estimateMode: r.estimateMode,
       ...(r.estimateMode === "RATE" ? { rate: true as const } : {}),
+      ...(r.kind === "BILL" && r.payMode === "AUTOPAY" ? { autopay: true as const } : {}),
     };
     const own = r.kind === "BILL" && r.paysAccount ? statements.get(r.paysAccount.id) : undefined;
     const filled = own ? statementAmounts(r.versions, own, r.statementAmount) : [];
@@ -222,6 +224,23 @@ export type MatchQuestion = {
   kind: "INCOME" | "BILL";
   scheduledOn: IsoDate | null;
 };
+
+/** The pages ask about transactions from the last this-many days; older ones can still be matched from their own page. */
+export const QUESTION_DAYS = 100;
+
+/**
+ * The occurrence shares a posted, unmatched transaction is proposed for, as
+ * claimKey(ruleId, scheduledOn, accountId): that money is already in the
+ * account's balance, waiting only on the person's answer (or the next sync).
+ */
+export function claimedShares(state: MatchState): Set<string> {
+  return new Set(
+    state.proposals.flatMap((p) => {
+      const transaction = state.transactions.get(p.transactionId);
+      return transaction && p.scheduledOn !== null ? [claimKey(p.ruleId, p.scheduledOn, transaction.accountId)] : [];
+    }),
+  );
+}
 
 /** "Is this that bill?": what the matcher proposes, newest first. */
 export function matchQuestions(state: MatchState): MatchQuestion[] {

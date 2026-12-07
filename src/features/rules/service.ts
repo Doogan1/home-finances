@@ -111,6 +111,7 @@ export async function createRuleIn(tx: Tx, householdId: string, input: CreateRul
   throwIf(scheduleProblem(version, version.effectiveFrom));
   await checkAllocations(tx, householdId, input.kind, version.amount, version.allocations);
   await checkPaysAccount(tx, householdId, input.kind, input.paysAccountId);
+  if (input.kind !== "BILL" && input.payMode === "AUTOPAY") throw new RuleInputError("pay_mode_bills_only");
   return tx.rule.create({
     data: {
       householdId,
@@ -119,6 +120,7 @@ export async function createRuleIn(tx: Tx, householdId: string, input: CreateRul
       category: input.category,
       notes: input.notes,
       paysAccountId: input.paysAccountId,
+      payMode: input.payMode,
       importRef: options.importRef ?? null,
       versions: {
         create: {
@@ -141,6 +143,7 @@ export async function updateRule(db: PrismaClient, householdId: string, ruleId: 
       if (rule.kind !== "INCOME") throw new RuleInputError("rate_income_only");
       checkRateVersion("RATE", { ...latest, ratePercent: input.ratePercent ?? latest.ratePercent });
     }
+    if (input.payMode === "AUTOPAY" && rule.kind !== "BILL") throw new RuleInputError("pay_mode_bills_only");
     if (input.ratePercent !== undefined) await tx.ruleVersion.update({ where: { id: latest.id }, data: { ratePercent: input.ratePercent } });
     await tx.rule.update({
       where: { id: ruleId },
@@ -151,6 +154,7 @@ export async function updateRule(db: PrismaClient, householdId: string, ruleId: 
         paysAccountId: input.paysAccountId,
         estimateMode: input.estimateMode,
         statementAmount: input.statementAmount,
+        payMode: input.payMode,
       },
     });
   });

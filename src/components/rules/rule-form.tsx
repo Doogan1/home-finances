@@ -30,7 +30,9 @@ export function RuleForm({ kind, accounts }: { kind: RuleKind; accounts: Account
       amount: String(data.get("amount") ?? ""),
       schedule: body,
       allocations: allocationBodies(allocations),
-      ...(kind === "BILL" ? { paysAccountId: String(data.get("paysAccountId") ?? "") || null } : {}),
+      ...(kind === "BILL"
+        ? { paysAccountId: String(data.get("paysAccountId") ?? "") || null, payMode: data.get("payMode") === "AUTOPAY" ? "AUTOPAY" : "MANUAL" }
+        : {}),
     });
     // Stays disabled after success, while the page navigates, so a second click cannot add the rule twice.
     if (!result.ok) {
@@ -56,6 +58,15 @@ export function RuleForm({ kind, accounts }: { kind: RuleKind; accounts: Account
       </label>
       <ScheduleFields value={schedule} onChange={setSchedule} />
       <AllocationFields kind={kind} accounts={accounts} value={allocations} onChange={setAllocations} />
+      {kind === "BILL" && (
+        <label>
+          Paid by <span className="muted">(manual bills are listed on Home until they are paid)</span>
+          <select name="payMode" defaultValue="MANUAL">
+            <option value="MANUAL">Manual: I pay it</option>
+            <option value="AUTOPAY">Autopay: the bank pays it</option>
+          </select>
+        </label>
+      )}
       {kind === "BILL" && cards.length > 0 && (
         <label>
           Pays card <span className="muted">(only for a card payment, such as &quot;Amex payment&quot;)</span>

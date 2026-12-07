@@ -1,9 +1,8 @@
 import "server-only";
 import type { PlaidEnvironment, Prisma, PrismaClient } from "@/generated/prisma/client";
 import { layerPayments } from "@/features/payments/layer";
-import { listCardStatements, listPayments, matchRules, toLayerPayment } from "@/features/payments/queries";
-import { listHouseholdOverrides, listRules } from "@/features/rules/queries";
-import type { IsoDate } from "@/lib/calendar-date";
+import { claimedShares, loadMatchState, QUESTION_DAYS, toLayerPayment } from "@/features/payments/queries";
+import { addDays, type IsoDate } from "@/lib/calendar-date";
 import { FORECAST_DAYS, type ForecastInput } from "./engine";
 import { latestSnapshots, type SnapshotRow } from "./snapshots";
 
@@ -24,10 +23,21 @@ export async function loadForecastInput(
 ): Promise<ForecastInput> {
   const visible = { householdId, OR: [{ plaidItemId: null }, { plaidItem: { environment: options.environment } }] };
   const snapshot = { accountId: true, asOfDate: true, observedAt: true, current: true } as const;
-  const [accounts, typed, fromBank, rules, edits, payments, statements] = await Promise.all([
+  const [accounts, typed, fromBank, matching] = await Promise.all([
     db.account.findMany({
       where: visible,
-      select: { id: true, name: true, type: true, subtype: true, includeInForecast: true, cushion: true, archivedAt: true, active: true },
+      select: {
+        id: true,
+        name: true,
+        type: true,
+        subtype: true,
+        includeInForecast: true,
+        cushion: true,
+        archivedAt: true,
+        active: true,
+        plaidItemId: true,
+        transactionsPrivate: true,
+      },
       orderBy: { name: "asc" },
     }),
     // The latest of each kind per account; latestSnapshots compares the two.
@@ -45,12 +55,10 @@ export async function loadForecastInput(
       orderBy: [{ accountId: "asc" }, { observedAt: "desc" }],
       select: snapshot,
     }),
-    listRules(db, householdId),
-    listHouseholdOverrides(db, householdId),
-    listPayments(db, householdId, options),
-    listCardStatements(db, householdId, options),
+    // The rules as matching sees them, their edits, payments, and what posted transactions are proposed for.
+    loadMatchState(db, householdId, { environment: options.environment, today: options.today, since: addDays(options.today, -QUESTION_DAYS) }),
   ]);
-  const forecastRules = matchRules(rules, payments, options.today, statements).map(({ id, name, kind, versions, typical, statements: filled, rate }) => ({
+  const forecastRules = matching.rules.map(({ id, name, kind, versions, typical, statements: filled, rate, autopay }) => ({
     id,
     name,
     kind,
@@ -58,11 +66,12 @@ export async function loadForecastInput(
     ...(typical ? { typical } : {}),
     ...(filled ? { statements: filled } : {}),
     ...(rate ? { rate } : {}),
+    ...(autopay ? { autopay } : {}),
   }));
   const overrides = layerPayments(
     forecastRules,
-    edits.map(({ ruleId, scheduledOn, status, confirmedAmount, movedTo }) => ({ ruleId, scheduledOn, status, confirmedAmount, movedTo })),
-    payments.map(toLayerPayment),
+    matching.overrides.map(({ ruleId, scheduledOn, status, confirmedAmount, movedTo }) => ({ ruleId, scheduledOn, status, confirmedAmount, movedTo })),
+    matching.payments.map(toLayerPayment),
   );
 
   const rows: SnapshotRow[] = [...typed, ...fromBank].flatMap((row) =>
@@ -82,9 +91,12 @@ export async function loadForecastInput(
       cushion: a.cushion?.toFixed() ?? null,
       archived: a.archivedAt !== null,
       active: a.active,
+      // The bank reports its transactions: connected, not balance-only, still reported.
+      bankFed: a.plaidItemId !== null && !a.transactionsPrivate && a.active,
     })),
     snapshots: latestSnapshots(rows, options.timeZone),
     rules: forecastRules,
     overrides,
+    claimed: claimedShares(matching),
   };
 }

@@ -18,9 +18,19 @@ async function setUp(page: Page) {
   const spend = ((await created.json()) as { id: string }).id;
   const now = today();
   expect((await post("/api/balances", { asOfDate: now, entries: [{ accountId: spend, balance: "1,000" }] })).ok()).toBe(true);
-  const bill = async (name: string, amount: string, on: string) =>
+  // Manual bills are listed on Home as due; "Did it clear?" is asked about autopay ones.
+  const bill = async (name: string, amount: string, on: string, payMode: "MANUAL" | "AUTOPAY" = "MANUAL") =>
     expect(
-      (await post("/api/rules", { kind: "BILL", name, amount, schedule: { recurrence: "ONCE", anchorDate: on }, allocations: [{ accountId: spend, mode: "REMAINDER" }] })).status(),
+      (
+        await post("/api/rules", {
+          kind: "BILL",
+          name,
+          amount,
+          payMode,
+          schedule: { recurrence: "ONCE", anchorDate: on },
+          allocations: [{ accountId: spend, mode: "REMAINDER" }],
+        })
+      ).status(),
     ).toBe(201);
   return { spend, now, bill };
 }
@@ -30,7 +40,7 @@ test("Register, panel, Calendar and Home agree; Did it clear? is answered on Hom
   const { spend, now, bill } = await setUp(page);
   const phoneDay = plusDays(now, 3);
   await bill("E2E Panel Phone", "100", phoneDay);
-  await bill("E2E Panel Old bill", "50", plusDays(now, -2));
+  await bill("E2E Panel Old bill", "50", plusDays(now, -2), "AUTOPAY");
 
   // The main navigation reaches the Register.
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Register" }).click();
@@ -79,7 +89,7 @@ test("Register, panel, Calendar and Home agree; Did it clear? is answered on Hom
   await expect(old).toHaveCount(0);
 
   // After Update balances, the new question is offered; Still pending moves it to tomorrow.
-  await bill("E2E Panel Late bill", "75", plusDays(now, -1));
+  await bill("E2E Panel Late bill", "75", plusDays(now, -1), "AUTOPAY");
   await page.goto("/accounts/balances");
   await page.getByLabel("New balance for E2E Panel Spend").fill("950");
   await page.getByRole("button", { name: "Save balances" }).click();

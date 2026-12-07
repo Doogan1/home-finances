@@ -3,10 +3,9 @@ import { getPlaidEnvironment } from "@/features/plaid/environment";
 import { addDays, type IsoDate } from "@/lib/calendar-date";
 import { getDb } from "@/lib/db";
 import { paymentsDiffer, type Differs } from "./differ";
-import { loadMatchState, matchQuestions, toLayerPayment, type MatchQuestion } from "./queries";
+import { loadMatchState, matchQuestions, QUESTION_DAYS, toLayerPayment, type MatchQuestion } from "./queries";
 
-/** The pages ask about transactions from the last this-many days; older ones can still be matched from their own page. */
-export const QUESTION_DAYS = 100;
+export { QUESTION_DAYS };
 
 export type PaymentAttention = { questions: MatchQuestion[]; differ: Differs[] };
 

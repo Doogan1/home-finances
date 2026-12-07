@@ -36,6 +36,12 @@ export type ForecastAccount = {
   archived: boolean;
   /** False once the bank stops reporting the account. Always true for hand-entered ones. */
   active: boolean;
+  /**
+   * True when the bank reports this account's transactions (a connected
+   * account that is not balance-only): what has and has not been paid is
+   * known from them, so nothing open is taken to be in its balance.
+   */
+  bankFed?: boolean;
 };
 
 export type ForecastInput = {
@@ -47,7 +53,18 @@ export type ForecastInput = {
   /** Rules that are not archived. */
   rules: readonly ForecastRule[];
   overrides: readonly ForecastOverride[];
+  /**
+   * Occurrence shares a posted transaction is proposed for ("Is this it?"),
+   * as claimKey(ruleId, scheduledOn, accountId): that money is in the balance.
+   */
+  claimed?: ReadonlySet<string>;
 };
+
+/** The key of one account's share of an occurrence in ForecastInput.claimed. */
+export const claimKey = (ruleId: string, scheduledOn: IsoDate, accountId: string) => `${ruleId}|${scheduledOn}|${accountId}`;
+
+/** Planned or Confirmed: neither paid nor skipped. */
+export const isOpenOccurrence = (occurrence: Pick<ComputedOccurrence, "status">) => occurrence.status === "PLANNED" || occurrence.status === "CONFIRMED";
 
 export type ForecastItem = { occurrence: ComputedOccurrence; cents: Cents };
 export type ForecastDay = {
@@ -98,19 +115,30 @@ function accountSeries(
   rules: readonly ForecastRule[],
   today: IsoDate,
   end: IsoDate,
+  claimed: ReadonlySet<string>,
 ): { series: AccountSeries; patched: Map<string, ComputedOccurrence> } {
   const cushion = account.cushion === null ? null : toCents(account.cushion);
+  const dayAfter = addDays(snapshot.date, 1);
+  const lookback = addDays(snapshot.date, -CLEAR_LOOKBACK_DAYS);
+  // Interest at a rate is worked out from the balance as the days are walked, never carried.
+  const rated = new Set(rules.filter((r) => r.rate).map((r) => r.id));
   const byDate = new Map<IsoDate, ForecastItem[]>();
   for (const occurrence of occurrences) {
-    if (occurrence.status === "SKIPPED" || occurrence.date <= snapshot.date || occurrence.date > end) continue;
+    if (occurrence.status === "SKIPPED" || occurrence.date > end) continue;
+    // On or before the balance: in it, unless the bank's transactions say it has not happened yet.
+    const before = occurrence.date <= snapshot.date;
+    const unpaid = account.bankFed && isOpenOccurrence(occurrence) && occurrence.date >= lookback && !rated.has(occurrence.ruleId);
+    if (before && !unpaid) continue;
+    const date = before ? dayAfter : occurrence.date;
+    if (date > end) continue;
     for (const share of occurrence.shares) {
       if (share.accountId !== account.id || share.cents === 0n) continue;
+      if (before && claimed.has(claimKey(occurrence.ruleId, occurrence.scheduledOn, account.id))) continue;
       const cents = occurrence.kind === "INCOME" ? share.cents : -share.cents;
-      byDate.set(occurrence.date, [...(byDate.get(occurrence.date) ?? []), { occurrence, cents }]);
+      byDate.set(date, [...(byDate.get(date) ?? []), { occurrence, cents }]);
     }
   }
 
-  const dayAfter = addDays(snapshot.date, 1);
   const start = dayAfter < today ? dayAfter : today;
   const days: ForecastDay[] = [];
   let balance = toCents(snapshot.balance);
@@ -182,7 +210,7 @@ export function buildForecast(input: ForecastInput): Forecast {
   const forecasts = accounts.map((account): AccountForecast => {
     const snapshot = input.snapshots.get(account.id);
     if (!snapshot) return { kind: "needs_balance", account };
-    const built = accountSeries(account, snapshot, occurrences, input.rules, input.today, end);
+    const built = accountSeries(account, snapshot, occurrences, input.rules, input.today, end, input.claimed ?? new Set());
     for (const [key, occurrence] of built.patched) patched.set(key, occurrence);
     return built.series;
   });

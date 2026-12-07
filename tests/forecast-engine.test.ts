@@ -146,6 +146,45 @@ describe("buildForecast", () => {
     expect(closing(forecast, "spend", "2026-12-01")).toBe(85909n);
   });
 
+  describe("on an account the bank reports transactions for", () => {
+    const bankFed = [account("spend", { name: "Ally Spend", cushion: "1500", bankFed: true }), ...ACCOUNTS.slice(1)];
+
+    it("counts an open occurrence up to its balance date as still to come, on the day after the balance", () => {
+      // The Nov 6 and Nov 13 paychecks have not shown up in Ally Spend, so they are not in its balance yet.
+      const forecast = buildForecast(forecastInput({ accounts: bankFed }));
+      expect(closing(forecast, "spend", TODAY)).toBe(200000n);
+      expect(day(forecast, "spend", "2026-11-15").items.map((i) => [i.occurrence.scheduledOn, i.cents])).toEqual([
+        ["2026-11-06", 70000n],
+        ["2026-11-13", 70000n],
+      ]);
+      expect(closing(forecast, "spend", "2026-11-15")).toBe(340000n);
+      // Ally Savings is not bank-fed: its Nov 6 share is taken to be in its balance, as before.
+      expect(closing(forecast, "savings", "2026-11-12")).toBe(50000n);
+    });
+
+    it("does not count one that is paid, skipped, waiting on an 'Is this it?' answer, or older than 45 days", () => {
+      const old = rule({
+        id: "old",
+        name: "Old",
+        versions: [version({ id: "ov", effectiveFrom: "2026-09-01", amount: "10", recurrence: "ONCE", anchorDate: "2026-09-29", dayOfMonth: null })],
+      });
+      const forecast = buildForecast(
+        forecastInput({
+          accounts: bankFed,
+          rules: [PAYCHECK, MORTGAGE, STREAMING, old],
+          overrides: [edit({ ruleId: "pay", scheduledOn: "2026-11-06", status: "PAID" })],
+          claimed: new Set(["pay|2026-11-13|spend"]),
+        }),
+      );
+      expect(day(forecast, "spend", "2026-11-15").items).toEqual([]);
+
+      const skipped = buildForecast(
+        forecastInput({ accounts: bankFed, overrides: [edit({ ruleId: "pay", scheduledOn: "2026-11-06", status: "SKIPPED" })] }),
+      );
+      expect(day(skipped, "spend", "2026-11-15").items.map((i) => i.occurrence.scheduledOn)).toEqual(["2026-11-13"]);
+    });
+  });
+
   it("counts a moved occurrence on its new date, on whichever side of the balance that is", () => {
     const later = buildForecast(forecastInput({ overrides: [edit({ ruleId: "pay", scheduledOn: "2026-11-13", movedTo: "2026-11-17" })] }));
     expect(closing(later, "spend", "2026-11-17")).toBe(270000n);

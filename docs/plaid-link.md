@@ -25,9 +25,11 @@ browser                           our server                         Plaid
   The long-lived **access token** exists only on the server, encrypted with
   `TOKEN_ENCRYPTION_KEY` and bound to its environment and Plaid Item id. It is
   never sent to the browser, logged, or included in an error.
-- Link is requested for **Transactions only**, with **365 days** of history
-  recorded on the attempt (connections made before 2026-11-25 asked for 90, and Plaid
-  keeps what a connection was first made with). Auth is not requested just to read balances.
+- Link is requested for **Transactions only**, with **730 days** of history
+  (Plaid's maximum), recorded on the attempt. Connections made before 2026-11-25 asked
+  for 90, and before 2026-12-07 for 365; Plaid keeps what a connection was first made
+  with (see *Getting more history for a bank already connected*). Some banks send less
+  than is asked for. Auth is not requested just to read balances.
   Balances come from `/accounts/get`; a fresh-balance call (`/accounts/balance/get`)
   is deliberately not used yet.
 - Institution and account details the browser reports are ignored. Everything
@@ -248,6 +250,50 @@ its balances come from the bank, so Update balances shows it read-only; after
 **Disconnect** it stays in the forecast and takes typed balances again. Its latest
 balance is whichever is later by date (a typed balance's as-of date, or the day a
 bank balance was observed), the same rule the forecast uses.
+
+## Getting more history for a bank already connected
+
+Plaid sets how far back a connection's transactions go when the bank is **first**
+connected (`transactions.days_requested`), and it cannot be raised afterwards: not by
+*Reconnect* (update mode takes no product settings), not by any other call. The only
+way to more history is to remove the connection and connect the bank again, which
+creates a new Plaid Item with the current request (730 days).
+
+**What it costs.** Transactions is a monthly subscription per connection for as long
+as it has an access token; months are not split, and the amount of history does not
+change the price. In the month you do this the old and the new connection both exist,
+so that month is billed twice for the bank. Card statements (Liabilities) are a
+separate subscription and start again only when you turn them on.
+
+**What is lost.** Plaid gives the new connection's transactions new ids, so the app
+cannot carry anything over from the old ones. *Delete saved history…* removes, with
+the old transactions: the payments matched to them (bills and income go back to
+estimates for those dates until matching runs again), your *No* answers
+(declined matches) on them, and categories you chose for a single transaction. Kept: your
+accounts and their typed balances, bills, income and their settings, and *Always use
+this category* choices (they are per payee). After the new sync, matching links clear
+fits again on its own; payees you had confirmed by hand ask for one confirmation again.
+
+**Steps, one bank at a time** (every click at the bank and every consent is yours):
+
+1. Check the release is live: a new link must ask for 730 days. (On the server,
+   `select "requestedHistoryDays" from "LinkAttempt" order by "createdAt" desc limit 1`
+   after step 4 shows it.)
+2. On **Connections**, the bank's card: **Disconnect…**. Do this first: at PNC a second
+   connection to the same login cuts off the first one.
+3. **Delete saved history…**, type `DELETE`. Attached accounts go back to being entered
+   by hand, with their bills and income; nothing else is touched.
+4. **Connect a bank**, choose the same bank, sign in there and share the same accounts.
+5. On the new card, **Use for…** on each account to attach it to your own account
+   again.
+6. For a card (PNC and Citi here): **Get card statements** again; the bank asks for its
+   consent again.
+7. **Sync now**. The older history can take a while to arrive at Plaid; the card shows
+   *Recent transactions loaded* until the full history is in. Then look at **Bills & income**
+   for matches to confirm.
+
+If the bank still shows the old connection in its own app (some OAuth banks keep
+listing a connection Plaid has removed), you can revoke it there.
 
 ## Not yet covered
 

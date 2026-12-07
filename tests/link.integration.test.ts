@@ -96,14 +96,19 @@ describe("createLinkAttempt", () => {
       sessionId,
       environment: "SANDBOX",
       status: "PENDING",
-      requestedHistoryDays: 365,
+      requestedHistoryDays: 730,
     });
     const lifetimeMinutes = (attempt.expiresAt.getTime() - clock.getTime()) / 60_000;
     expect(lifetimeMinutes).toBeGreaterThan(0);
     expect(lifetimeMinutes).toBeLessThanOrEqual(30);
     // The Plaid user id is the household id, not anything personal.
-    const request = api.linkTokenCreate.mock.calls[0][0] as { user: { client_user_id: string } };
+    const request = api.linkTokenCreate.mock.calls[0][0] as {
+      user: { client_user_id: string };
+      transactions?: { days_requested?: number };
+    };
     expect(request.user.client_user_id).toBe(householdId);
+    // Plaid's maximum: a connection keeps the history it was first made with.
+    expect(request.transactions?.days_requested).toBe(730);
   });
 
   it("marks the attempt failed with a safe code when Plaid refuses, leaking nothing", async () => {

@@ -46,9 +46,10 @@ import {
  */
 
 const ATTEMPT_LIFETIME_MS = 30 * 60 * 1000;
-// A year, so bills have real payments to learn from. Plaid fixes this when a bank is first connected:
-// a connection made with 90 days keeps 90.
-const REQUESTED_HISTORY_DAYS = 365;
+// Plaid's maximum (two years), so bills have real payments to learn from; the price does not
+// depend on it. Plaid fixes this when a bank is first connected: a connection made with 90 days
+// keeps 90, and only connecting the bank again gets more (docs/plaid-link.md).
+const REQUESTED_HISTORY_DAYS = 730;
 
 /** Binds a stored link token to its attempt, so it cannot be decrypted as another's. */
 const linkTokenContext = (attemptId: string) => `link-attempt:${attemptId}`;

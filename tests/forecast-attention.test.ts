@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { attentionCount, needsAttention, upcoming } from "@/features/forecast/attention";
 import { buildForecast, type ForecastInput } from "@/features/forecast/engine";
+import type { ForecastRule } from "@/features/forecast/occurrences";
 import { ACCOUNTS, MORTGAGE, PAYCHECK, STREAMING, TODAY, account, edit, forecastInput, rule, snapshot, version } from "./helpers/forecast-fixtures";
 
 const attentionFor = (input: ForecastInput) => needsAttention(buildForecast(input), input);
@@ -45,34 +46,82 @@ describe("needsAttention", () => {
     });
   });
 
-  it("lists estimates in the next 14 days that move cash and are still open", () => {
-    // The Nov 15 streaming bill is on a card, and the Dec 1 mortgage is past the 14 days.
-    const plain = attentionFor(forecastInput());
-    expect(plain.estimates.map((o) => [o.ruleName, o.date])).toEqual([
-      ["Paycheck", "2026-11-20"],
-      ["Paycheck", "2026-11-27"],
+  const once = (id: string, date: string, patch: Partial<ForecastRule> = {}) =>
+    rule({
+      id,
+      name: `Bill ${date}`,
+      versions: [version({ id: `${id}v`, effectiveFrom: "2026-09-01", amount: "10", recurrence: "ONCE", anchorDate: date, dayOfMonth: null })],
+      ...patch,
+    });
+  const bankFed = [account("spend", { name: "Ally Spend", cushion: "1500", bankFed: true }), ...ACCOUNTS.slice(1)];
+
+  it("lists manual bills due in the next 14 days that move cash and are still open, and overdue ones", () => {
+    // Nov 27 is the last day of the 14; the Dec 1 mortgage is past them, and the Nov 15 streaming bill is on a card.
+    const water = once("water", "2026-11-27");
+    const late = once("late", "2026-11-28");
+    const overdue = once("over", "2026-11-03");
+    const attention = attentionFor(forecastInput({ rules: [PAYCHECK, MORTGAGE, STREAMING, water, late, overdue] }));
+    expect(attention.dueManual.map((d) => [d.occurrence.ruleName, d.occurrence.date, d.overdue, d.cents])).toEqual([
+      ["Bill 2026-11-03", "2026-11-03", true, 1000n],
+      ["Bill 2026-11-27", "2026-11-27", false, 1000n],
     ]);
+    // An overdue manual bill is not also asked about as "Did it clear?".
+    expect(attention.didItClear.map((q) => q.occurrence.ruleName)).not.toContain("Bill 2026-11-03");
 
     const settled = attentionFor(
       forecastInput({
-        overrides: [
-          edit({ ruleId: "pay", scheduledOn: "2026-11-20", confirmedAmount: "1000" }),
-          edit({ ruleId: "pay", scheduledOn: "2026-11-27", status: "PAID" }),
-        ],
+        rules: [water, overdue],
+        overrides: [edit({ ruleId: "water", scheduledOn: "2026-11-27", status: "PAID" }), edit({ ruleId: "over", scheduledOn: "2026-11-03", status: "SKIPPED" })],
       }),
     );
-    expect(settled.estimates).toEqual([]);
+    expect(settled.dueManual).toEqual([]);
+  });
+
+  it("marks a due bill as an estimate only when its amount follows its payments", () => {
+    const water = once("water", "2026-11-20");
+    const varying = { ...once("gas", "2026-11-21"), typical: { amount: "12", from: TODAY } };
+    const attention = attentionFor(forecastInput({ rules: [water, varying] }));
+    expect(attention.dueManual.map((d) => [d.occurrence.ruleName, d.estimated, d.cents])).toEqual([
+      ["Bill 2026-11-20", false, 1000n],
+      ["Bill 2026-11-21", true, 1200n],
+    ]);
+  });
+
+  it("never lists autopay bills or income as due", () => {
+    const attention = attentionFor(forecastInput({ rules: [PAYCHECK, once("water", "2026-11-20", { autopay: true })] }));
+    expect(attention.dueManual).toEqual([]);
+  });
+
+  it("leaves a manual bill to its 'Is this it?' question while one is waiting", () => {
+    const attention = attentionFor(forecastInput({ rules: [once("water", "2026-11-12")], claimed: new Set(["water|2026-11-12|spend"]) }));
+    expect(attention.dueManual).toEqual([]);
+  });
+
+  it("says no payment was found on a bank-fed account 3 days after an autopay bill or income was due", () => {
+    const rules = [PAYCHECK, once("a", "2026-11-11", { autopay: true }), once("b", "2026-11-12", { autopay: true }), once("m", "2026-11-11")];
+    const attention = attentionFor(forecastInput({ accounts: bankFed, rules }));
+    // Nov 12 and the Nov 13 paycheck are within the 3 days; the manual bill is listed as overdue instead.
+    expect(attention.noPayment.map((q) => [q.occurrence.ruleName, q.occurrence.date, q.account.name, q.cents])).toEqual([
+      ["Paycheck", "2026-11-06", "Ally Spend", 70000n],
+      ["Bill 2026-11-11", "2026-11-11", "Ally Spend", -1000n],
+    ]);
+    expect(attention.dueManual.map((d) => d.occurrence.ruleName)).toEqual(["Bill 2026-11-11"]);
+    // Bank-fed accounts are never asked "Did it clear?"; Ally Savings (not bank-fed) still is.
+    expect(attention.didItClear.map((q) => [q.occurrence.date, q.account.name])).toEqual([["2026-11-06", "Ally Savings"]]);
+  });
+
+  it("does not say no payment was found while a transaction waits on an 'Is this it?' answer", () => {
+    const attention = attentionFor(forecastInput({ accounts: bankFed, claimed: new Set(["pay|2026-11-06|spend"]) }));
+    expect(attention.noPayment).toEqual([]);
+    // Answering the question settles the whole paycheck, so Ally Savings is not asked about it either.
+    expect(attention.didItClear).toEqual([]);
   });
 
   it("asks 'Did it clear?' per account, for open occurrences on or up to 45 days before its balance date", () => {
-    const once = (id: string, date: string) =>
-      rule({
-        id,
-        name: `Bill ${date}`,
-        versions: [version({ id: `${id}v`, effectiveFrom: "2026-09-01", amount: "10", recurrence: "ONCE", anchorDate: date, dayOfMonth: null })],
-      });
     // Ally Spend's balance is from Nov 14, so Sep 30 is the earliest date asked about; Sep 29 is too old.
-    const attention = attentionFor(forecastInput({ rules: [PAYCHECK, MORTGAGE, STREAMING, once("a", "2026-09-29"), once("b", "2026-09-30")] }));
+    const attention = attentionFor(
+      forecastInput({ rules: [PAYCHECK, MORTGAGE, STREAMING, once("a", "2026-09-29", { autopay: true }), once("b", "2026-09-30", { autopay: true })] }),
+    );
     expect(attention.didItClear.map((q) => [q.occurrence.date, q.account.name, q.cents])).toEqual([
       ["2026-09-30", "Ally Spend", -1000n],
       ["2026-11-06", "Ally Savings", 30000n],
@@ -98,8 +147,8 @@ describe("needsAttention", () => {
   });
 
   it("counts every item", () => {
-    // Two estimates (Nov 20 and Nov 27) and three "Did it clear?" questions.
-    expect(attentionCount(attentionFor(forecastInput()))).toBe(5);
+    // Three "Did it clear?" questions and one manual bill due.
+    expect(attentionCount(attentionFor(forecastInput({ rules: [PAYCHECK, MORTGAGE, once("w", "2026-11-20")] })))).toBe(4);
   });
 });
 
@@ -127,7 +176,7 @@ describe("upcoming", () => {
     });
     const input = forecastInput({ accounts: [...ACCOUNTS, loan], rules: [toLoan] });
     expect(upcomingFor(input)).toEqual([]);
-    expect(attentionFor(input).estimates).toEqual([]);
+    expect(attentionFor(input).dueManual).toEqual([]);
   });
 
   it("includes cash accounts left out of the forecast, and leaves out Skipped occurrences", () => {

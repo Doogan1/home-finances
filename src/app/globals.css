@@ -1312,6 +1312,28 @@ p.notice-warn {
   background: var(--danger);
 }
 
+/* Autopay / Manual on a bill: pressed is Autopay. */
+.toggle[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* A manual bill to pay; past due, it turns red. */
+.attention-due::before {
+  content: "";
+  display: inline-block;
+  width: 0.625rem;
+  height: 0.625rem;
+  margin-right: var(--s2);
+  border: 2px solid var(--accent);
+  border-radius: 50%;
+}
+
+.attention-overdue::before {
+  border-color: var(--danger);
+  background: var(--danger);
+}
+
 /* ---------- A varying bill's payments ---------- */
 
 /* Phone: the histogram, then the figures two to a row. Wider: side by side. */

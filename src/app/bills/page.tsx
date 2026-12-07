@@ -5,6 +5,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import { TimeZoneForm } from "@/components/accounts/time-zone-form";
+import { PayModeToggle } from "@/components/rules/pay-mode-toggle";
 import { formatMoney } from "@/features/plaid/format";
 import { accountLookup, listRules, type RuleView } from "@/features/rules/queries";
 import {
@@ -68,6 +69,7 @@ type Row = {
   accounts: string;
   amount: string;
   monthly: Cents | null;
+  autopay: boolean;
 };
 
 /** `typical` is set for a rule that varies and has enough payments: the forecast uses it, so the list shows it. */
@@ -84,6 +86,7 @@ function describeRow(rule: RuleView, today: IsoDate, accounts: Map<string, { nam
     accounts: `${describeAllocations(named)}${pays}`,
     amount: typical === null ? formatMoney(version.amount, "USD") : `about ${money(typical)}`,
     monthly: monthlyEquivalent(typical ?? toCents(version.amount), version),
+    autopay: rule.payMode === "AUTOPAY",
   };
 }
 
@@ -144,6 +147,8 @@ async function Rules({ searchParams }: { searchParams: SearchParams }) {
         // Only rows still running count towards the monthly total.
         const total = inGroup.reduce((sum, row) => (row.state === "active" ? sum + (row.monthly ?? 0n) : sum), 0n);
         const allActive = inGroup.every((row) => row.state === "active");
+        // Bills paid from cash are paid by autopay or by hand; income and card charges are neither.
+        const paid = group === "checking";
         return (
           <section key={group} className="panel panel-flush">
             <h2>{title}</h2>
@@ -156,6 +161,7 @@ async function Rules({ searchParams }: { searchParams: SearchParams }) {
                   <th>Accounts</th>
                   <th className="num">Amount</th>
                   <th className="num">About per month</th>
+                  {paid && <th>Paid by</th>}
                 </tr>
               </thead>
               <tbody>
@@ -172,6 +178,11 @@ async function Rules({ searchParams }: { searchParams: SearchParams }) {
                       {row.monthly === null ? "—" : money(row.monthly)}
                       {row.monthly !== null && <span className="phone-only"> a month</span>}
                     </td>
+                    {paid && (
+                      <td className="c-field">
+                        {row.state === "archived" ? (row.autopay ? "Autopay" : "Manual") : <PayModeToggle ruleId={row.id} ruleName={row.name} autopay={row.autopay} />}
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -181,6 +192,7 @@ async function Rules({ searchParams }: { searchParams: SearchParams }) {
                     About {money(total)} a month {allActive ? "in all" : "for the active ones"}
                   </td>
                   <td />
+                  {paid && <td />}
                 </tr>
               </tfoot>
             </table>

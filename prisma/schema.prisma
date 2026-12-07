@@ -334,6 +334,13 @@ enum EstimateMode {
   RATE
 }
 
+// How a bill gets paid. Manual bills are listed on Home from two weeks before
+// they are due until they are paid; autopay ones never are. Income ignores it.
+enum PayMode {
+  AUTOPAY
+  MANUAL
+}
+
 enum PaymentSource {
   // Linked by the app, because the payee was already confirmed for this rule.
   AUTO
@@ -355,6 +362,7 @@ model Rule {
   // The workbook's id (MORT, NANNY, ...) for imported rules; set only by the import.
   importRef     String?
   estimateMode  EstimateMode @default(FIXED)
+  payMode       PayMode      @default(MANUAL)
   // Read only when paysAccountId is set and that card has statements.
   statementAmount StatementAmount @default(BALANCE)
   archivedAt    DateTime?

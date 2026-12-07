@@ -352,6 +352,25 @@ describe("accounts with a bank attached", () => {
   });
 });
 
+describe("autopay or manual", () => {
+  it("starts a bill as manual, and can create one as autopay or switch it", async () => {
+    const { id } = await createRule(app, householdId, mortgage());
+    expect((await getRule(app, householdId, id))?.payMode).toBe("MANUAL");
+    await updateRule(app, householdId, id, updateRuleInput.parse({ payMode: "AUTOPAY" }));
+    expect((await getRule(app, householdId, id))?.payMode).toBe("AUTOPAY");
+
+    const auto = await createRule(app, householdId, mortgage({ name: "Water", payMode: "AUTOPAY" }));
+    expect((await listRules(app, householdId)).find((r) => r.id === auto.id)?.payMode).toBe("AUTOPAY");
+  });
+
+  it("refuses autopay for income, and changes nothing", async () => {
+    const { id } = await createRule(app, householdId, paycheck());
+    await expectCode(updateRule(app, householdId, id, updateRuleInput.parse({ payMode: "AUTOPAY" })), "pay_mode_bills_only");
+    await expect(createRule(app, householdId, paycheck({ name: "Other", payMode: "AUTOPAY" }))).rejects.toMatchObject({ code: "pay_mode_bills_only" });
+    expect((await getRule(app, householdId, id))?.payMode).toBe("MANUAL");
+  });
+});
+
 describe("interest at a rate", () => {
   // Made-up figures throughout.
   const interest = (patch: Record<string, unknown> = {}) =>

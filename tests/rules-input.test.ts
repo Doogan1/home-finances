@@ -31,6 +31,7 @@ describe("createRuleInput", () => {
       category: null,
       notes: null,
       paysAccountId: null,
+      payMode: "MANUAL",
       version: {
         recurrence: "WEEKLY",
         interval: 1,

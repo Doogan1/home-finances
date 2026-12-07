@@ -36,6 +36,8 @@ export type ForecastRule = {
    * the engine works out each future amount while it walks that account's days.
    */
   rate?: true;
+  /** A bill the bank pays by itself (autopay): Home never lists it as due. Bills without it are paid by hand. */
+  autopay?: true;
 };
 export type ForecastOverride = {
   ruleId: string;

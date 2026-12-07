@@ -1,7 +1,7 @@
 import "server-only";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { daysBetween, type IsoDate } from "@/lib/calendar-date";
-import type { OccurrenceEditInput } from "./input";
+import type { MarkOccurrenceInput, OccurrenceEditInput } from "./input";
 import { ruleOccurrences } from "./recurrence";
 import { dateOf, lockRule, RuleInputError } from "./service";
 import { MAX_MOVE_DAYS } from "./versions";
@@ -47,6 +47,31 @@ export async function saveOccurrenceEdit(
       update: fields,
     });
     return { saved: true };
+  });
+}
+
+/**
+ * "I paid it" or "Skip it" from Home: sets only the status, keeping any
+ * confirmed amount, move or note the date already has. A bank payment that
+ * posts later still links, and its amount and date win (see layerPayments).
+ */
+export async function markOccurrence(
+  db: PrismaClient,
+  householdId: string,
+  userId: string,
+  ruleId: string,
+  scheduledOn: IsoDate,
+  input: MarkOccurrenceInput,
+): Promise<void> {
+  await db.$transaction(async (tx) => {
+    const { versions } = await lockRule(tx, householdId, ruleId);
+    if (ruleOccurrences(versions, scheduledOn, scheduledOn).length === 0) throw new RuleInputError("occurrence_not_found");
+    const scheduled = dateOf(scheduledOn);
+    await tx.occurrenceOverride.upsert({
+      where: { ruleId_scheduledOn: { ruleId, scheduledOn: scheduled } },
+      create: { householdId, ruleId, scheduledOn: scheduled, status: input.status, updatedByUserId: userId },
+      update: { status: input.status, updatedByUserId: userId },
+    });
   });
 }
 

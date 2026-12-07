@@ -45,6 +45,7 @@ beforeEach(async () => {
       householdId,
       createRuleInput.parse({
         kind: "BILL",
+        payMode: "AUTOPAY", // manual bills are listed as due, not asked about
         name: "Electric",
         amount: "400",
         schedule: { recurrence: "ONCE", anchorDate: "2026-11-10" },
@@ -112,6 +113,7 @@ describe("Did it clear?", () => {
         householdId,
         createRuleInput.parse({
           kind: "BILL",
+          payMode: "AUTOPAY", // manual bills are listed as due, not asked about
           name: "Water",
           amount: "50",
           schedule: { recurrence: "ONCE", anchorDate: "2026-09-01" },
@@ -135,6 +137,7 @@ describe("Did it clear?", () => {
         householdId,
         createRuleInput.parse({
           kind: "BILL",
+          payMode: "AUTOPAY", // manual bills are listed as due, not asked about
           name: "Gas",
           amount: "30",
           schedule: { recurrence: "ONCE", anchorDate: "2026-11-15" },

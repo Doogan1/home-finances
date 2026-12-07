@@ -40,6 +40,7 @@ export type RuleView = {
   archivedAt: Date | null;
   estimateMode: "FIXED" | "VARIES" | "RATE";
   statementAmount: "BALANCE" | "MINIMUM";
+  payMode: "AUTOPAY" | "MANUAL";
   paysAccount: { id: string; name: string } | null;
   versions: StoredVersion[];
 };
@@ -59,6 +60,7 @@ function toRuleView(rule: Prisma.RuleGetPayload<{ include: typeof ruleInclude }>
     archivedAt: rule.archivedAt,
     estimateMode: rule.estimateMode,
     statementAmount: rule.statementAmount,
+    payMode: rule.payMode,
     paysAccount: rule.paysAccount,
     versions: rule.versions.map(toStoredVersion),
   };

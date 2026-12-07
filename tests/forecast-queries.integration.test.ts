@@ -41,14 +41,14 @@ const fromBank = (accountId: string, observedAt: string, current: string | null)
   owner.balanceSnapshot.create({
     data: { accountId, observedAt: new Date(observedAt), current, currency: "USD", source: "ACCOUNTS_GET" },
   });
-const mortgage = (accountId: string, name = "Mortgage") =>
-  createRuleInput.parse({
-    kind: "BILL",
-    name,
-    amount: "1840.91",
-    schedule: { recurrence: "MONTHLY", interval: 1, anchorDate: "2026-12-01", dayOfMonth: 1 },
-    allocations: [{ accountId, mode: "REMAINDER" }],
-  });
+const mortgageBody = (accountId: string, name = "Mortgage") => ({
+  kind: "BILL",
+  name,
+  amount: "1840.91",
+  schedule: { recurrence: "MONTHLY", interval: 1, anchorDate: "2026-12-01", dayOfMonth: 1 },
+  allocations: [{ accountId, mode: "REMAINDER" }],
+});
+const mortgage = (accountId: string, name = "Mortgage") => createRuleInput.parse(mortgageBody(accountId, name));
 const load = (environment: "SANDBOX" | "PRODUCTION" = "SANDBOX") =>
   loadForecastInput(app, householdId, { environment, timeZone: NY, today: TODAY });
 
@@ -122,6 +122,50 @@ describe("loadForecastInput", () => {
     const production = await load("PRODUCTION");
     expect(production.accounts.map((a) => a.name)).toEqual(["Ally Spend", "Amex", "Live checking"]);
     expect(production.snapshots.get(liveChecking)?.balance).toBe("50");
+  });
+
+  it("marks the accounts the bank reports transactions for, the bills paid by autopay, and the shares a transaction is proposed for", async () => {
+    const item = await owner.plaidItem.create({ data: { householdId, environment: "SANDBOX", plaidItemId: "item_fed", status: "ACTIVE" } });
+    const bank = await account("Bank checking", { plaidItemId: item.id, externalAccountId: "ext_fed", attachedAt: new Date("2026-11-01T12:00:00Z") });
+    await account("Private checking", { plaidItemId: item.id, externalAccountId: "ext_private", transactionsPrivate: true });
+    await account("Closed checking", { plaidItemId: item.id, externalAccountId: "ext_closed", active: false });
+    const electric = await createRule(
+      app,
+      householdId,
+      createRuleInput.parse({
+        kind: "BILL",
+        name: "Electric",
+        amount: "120",
+        schedule: { recurrence: "MONTHLY", interval: 1, anchorDate: "2026-11-10", dayOfMonth: 10 },
+        allocations: [{ accountId: bank, mode: "REMAINDER" }],
+      }),
+    );
+    await createRule(app, householdId, createRuleInput.parse({ ...mortgageBody(spend), name: "Water", payMode: "AUTOPAY" }));
+    await owner.transaction.create({
+      data: {
+        accountId: bank,
+        plaidItemId: item.id,
+        providerTransactionId: "tx_electric",
+        amount: "120",
+        currency: "USD",
+        date: d("2026-11-10"),
+        description: "ELECTRIC CO PAYMENT",
+      },
+    });
+
+    const input = await load();
+    expect(input.accounts.map((a) => [a.name, a.bankFed])).toEqual([
+      ["Ally Spend", false],
+      ["Amex", false],
+      ["Bank checking", true],
+      ["Closed checking", false],
+      ["Private checking", false],
+    ]);
+    expect(input.rules.map((r) => [r.name, r.autopay ?? false])).toEqual([
+      ["Electric", false],
+      ["Water", true],
+    ]);
+    expect([...(input.claimed ?? [])]).toEqual([`${electric.id}|2026-11-10|${bank}`]);
   });
 
   it("feeds the engine", async () => {

@@ -7,6 +7,7 @@ import { TimeZoneForm } from "@/components/accounts/time-zone-form";
 import { occurrenceHref } from "@/components/forecast/occurrence-link";
 import { STATUS_LABELS } from "@/components/forecast/status";
 import { money, signedMoney } from "@/components/forecast/money";
+import { PayModeToggle } from "@/components/rules/pay-mode-toggle";
 import { ArchiveRuleButton } from "@/components/rules/archive-rule-button";
 import { ChangeFromForm } from "@/components/rules/change-from-form";
 import { EditVersionForm } from "@/components/rules/edit-version-form";
@@ -100,6 +101,17 @@ async function Rule({ params }: { params: Params }) {
         {rule.archivedAt && <span className="chip chip-muted">Archived</span>}
       </p>
       {rule.notes && <p>{rule.notes}</p>}
+      {rule.kind === "BILL" && (
+        <section aria-labelledby="paid-by-heading">
+          <h2 id="paid-by-heading">Paid by</h2>
+          <p className="muted">
+            {rule.payMode === "AUTOPAY"
+              ? "Autopay: the bank pays it by itself. Home says so only if no payment shows up."
+              : "Manual: you pay it. Home lists it from two weeks before it is due until it is paid."}
+          </p>
+          {!rule.archivedAt && <PayModeToggle ruleId={rule.id} ruleName={rule.name} autopay={rule.payMode === "AUTOPAY"} />}
+        </section>
+      )}
 
       <h2>Versions</h2>
       <ol className="cards" aria-label="Versions">

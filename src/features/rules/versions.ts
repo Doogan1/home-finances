@@ -35,6 +35,7 @@ export type RuleErrorCode =
   | "move_out_of_range"
   | "question_not_found"
   | "rate_income_only"
+  | "pay_mode_bills_only"
   | "rate_needs_rate"
   | "rate_needs_one_account";
 

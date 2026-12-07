@@ -85,6 +85,8 @@ const versionFields = {
   note: optionalText(200).optional(),
 };
 const ruleName = z.string().trim().min(1).max(80);
+// Autopay: the bank pays the bill by itself. Manual: Home lists it until it is paid. Bills only.
+const payMode = z.enum(["AUTOPAY", "MANUAL"]);
 
 export const createRuleInput = z
   .strictObject({
@@ -93,6 +95,7 @@ export const createRuleInput = z
     category: optionalText(40).optional(),
     notes: optionalText(500).optional(),
     paysAccountId: z.uuid().nullable().optional(),
+    payMode: payMode.optional(),
     effectiveFrom: isoDateField.optional(),
     ...versionFields,
   })
@@ -102,6 +105,7 @@ export const createRuleInput = z
     category: input.category ?? null,
     notes: input.notes ?? null,
     paysAccountId: input.paysAccountId ?? null,
+    payMode: input.payMode ?? "MANUAL",
     version: {
       ...input.schedule,
       effectiveFrom: input.effectiveFrom ?? input.schedule.anchorDate,
@@ -125,6 +129,7 @@ export const updateRuleInput = z
     ratePercent: ratePercent.optional(),
     // For a bill that pays a card: which figure of a posted statement it pays.
     statementAmount: z.enum(["BALANCE", "MINIMUM"]).optional(),
+    payMode: payMode.optional(),
   })
   .refine((input) => Object.keys(input).length > 0, "Nothing to change");
 export type UpdateRuleInput = z.infer<typeof updateRuleInput>;
@@ -184,6 +189,10 @@ export const occurrenceEditInput = z
 export type OccurrenceEditInput = z.infer<typeof occurrenceEditInput>;
 
 export const resetOccurrenceInput = z.strictObject({});
+
+/** "I paid it" (or "It arrived") and "Skip it" on Home. */
+export const markOccurrenceInput = z.strictObject({ status: z.enum(["PAID", "SKIPPED"]) });
+export type MarkOccurrenceInput = z.infer<typeof markOccurrenceInput>;
 
 export const clearAnswerInput = z.strictObject({ accountId: z.uuid(), answer: z.enum(["cleared", "pending"]) });
 export type ClearAnswerInput = z.infer<typeof clearAnswerInput>;

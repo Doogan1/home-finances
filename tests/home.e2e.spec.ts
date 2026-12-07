@@ -95,6 +95,9 @@ test("Home shows each account's forecast, what needs attention and the next 7 da
   await big.getByRole("button", { name: "I paid it" }).click();
   await expect(big).toHaveCount(0);
   await expect(forecast.locator("figcaption")).toContainText(`Lowest $200.00 on ${shown(plusDays(now, 5))}`);
+  // A seeded bank waits for a new sign-in: Home says so and links to fix it.
+  const signIn = attention.getByRole("listitem").filter({ hasText: "E2E Needs Sign-in Bank needs you to sign in again" });
+  await expect(signIn.getByRole("link", { name: "Reconnect" })).toHaveAttribute("href", "/connections");
 
   const next = page.getByRole("table", { name: "Next 7 days" });
   const paycheck = next.getByRole("row", { name: /E2E Home Paycheck/ });

@@ -80,6 +80,7 @@ test("Sync now shows the outcome the server reports", async ({ page }) => {
       body: JSON.stringify({
         runId: "r", status: "SUCCEEDED", added: 3, modified: 1, removed: 0,
         completedAt: new Date().toISOString(), errorCode: null, providerStatus: "HISTORICAL_UPDATE_COMPLETE",
+        balances: "saved",
       }),
     }),
   );
@@ -87,7 +88,7 @@ test("Sync now shows the outcome the server reports", async ({ page }) => {
   const main = page.locator("li.card", { hasText: "First Platypus Bank (E2E)" });
 
   await main.getByRole("button", { name: "Sync now" }).click();
-  await expect(main.getByRole("status")).toHaveText("Synced: 3 new, 1 changed, 0 removed.");
+  await expect(main.getByRole("status")).toHaveText("Synced: 3 new, 1 changed, 0 removed. Balances updated.");
 
   await page.unroute("**/api/plaid/connections/*/sync");
   await page.route("**/api/plaid/connections/*/sync", (route) =>

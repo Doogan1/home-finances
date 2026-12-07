@@ -1,20 +1,24 @@
 import { runMatchingQuietly } from "@/features/payments/service";
 import { getLinkDeps } from "@/features/plaid/deps";
 import { getPlaidEnvironment } from "@/features/plaid/environment";
-import { refreshStatementsQuietly } from "@/features/plaid/statements";
-import { syncItem } from "@/features/plaid/sync";
-import { PlaidFlowError, PlaidNotConfiguredError, type SyncSummary } from "@/features/plaid/types";
+import { syncAllConnections, syncConnection, type ConnectionSync, type ScheduledResult } from "@/features/plaid/sync-all";
+import { PlaidFlowError, PlaidNotConfiguredError } from "@/features/plaid/types";
 import { getDb } from "@/lib/db";
 import { UserSetupError, findSoleHousehold } from "./lib/users.mjs";
 
 /**
- * Syncs transactions from the command line, using exactly the same service as
- * the "Sync now" button (leasing, retries, all-or-nothing commit). It is an
- * explicit action and is not rate limited the way the button is.
+ * Syncs banks from the command line (transactions, then balances and card
+ * statements), using exactly the same service as the "Sync now" button
+ * (leasing, retries, all-or-nothing commit). It is not rate limited the way
+ * the button is. The scheduled server run is `--all`
+ * (deploy/server/systemd/home-finances-sync.timer, through `hf sync`).
  *
  *   docker compose exec app npm run sync                 -> list connections
  *   docker compose exec app npm run sync -- <id>         -> sync one connection
  *   docker compose exec app npm run sync -- --all        -> sync every connected bank
+ *
+ * `--all` skips a bank that needs a sign-in or is already syncing, and exits
+ * non-zero only when a bank actually failed.
  *
  * This is an operator tool, not a web path: it resolves the household with an
  * explicit lookup (it works only when there is exactly one) and never goes
@@ -28,11 +32,28 @@ const MESSAGES: Record<string, string> = {
   token_unreadable: "The stored connection key can no longer be read. Reconnect the bank in the app.",
 };
 
-function describe(summary: SyncSummary): string {
-  const counts = `${summary.added} added, ${summary.modified} modified, ${summary.removed} removed`;
-  if (summary.status === "FAILED") return `FAILED (${summary.errorCode}); nothing was changed`;
-  if (summary.providerStatus === "NOT_READY") return `OK, but Plaid has no transactions for this bank yet (${counts})`;
-  return `OK: ${counts}`;
+function describe(sync: ConnectionSync): string {
+  const counts = `${sync.added} added, ${sync.modified} modified, ${sync.removed} removed`;
+  if (sync.status === "FAILED") return `FAILED (${sync.errorCode}); nothing was changed`;
+  const extras = [
+    sync.balances === "saved" ? "balances updated" : sync.balances === "failed" ? "balances NOT updated" : null,
+    sync.statements.status === "saved" ? `card statements read (${sync.statements.count})` : null,
+    sync.statements.status === "failed" ? `card statements not read (${sync.statements.errorCode})` : null,
+  ].filter(Boolean);
+  const tail = extras.length > 0 ? `; ${extras.join(", ")}` : "";
+  if (sync.providerStatus === "NOT_READY") return `OK, but Plaid has no transactions for this bank yet (${counts})${tail}`;
+  return `OK: ${counts}${tail}`;
+}
+
+function describeScheduled(result: ScheduledResult): string {
+  switch (result.outcome) {
+    case "sign_in_needed":
+      return "skipped: the bank needs you to sign in again (Reconnect in the app)";
+    case "busy":
+      return "skipped: another sync is running for it";
+    default:
+      return result.sync ? describe(result.sync) : `FAILED (${result.errorCode ?? "unexpected_error"})`;
+  }
 }
 
 async function main() {
@@ -61,27 +82,27 @@ async function main() {
       return;
     }
 
-    const targets = all ? connections : connections.filter((c) => c.id === ids[0]);
-    if (targets.length === 0) throw new UserSetupError("No such connection. Run without arguments to list them.");
-
     const deps = getLinkDeps();
+    if (all) {
+      const run = await syncAllConnections(deps, household.id);
+      for (const result of run.results) console.log(`${result.institutionName ?? result.connectionId}: ${describeScheduled(result)}`);
+      if (run.matched > 0) console.log(`Matched ${run.matched} ${run.matched === 1 ? "payment" : "payments"} to bills and income.`);
+      if (run.failed) process.exitCode = 1;
+      return;
+    }
+
+    const target = connections.find((c) => c.id === ids[0]);
+    if (!target) throw new UserSetupError("No such connection. Run without arguments to list them.");
+    const label = target.institutionName ?? target.id;
     let anyFailed = false;
-    for (const target of targets) {
-      const label = target.institutionName ?? target.id;
-      try {
-        const summary = await syncItem(deps, household.id, target.id);
-        console.log(`${label}: ${describe(summary)}`);
-        if (summary.status === "FAILED") anyFailed = true;
-        else {
-          const statements = await refreshStatementsQuietly(deps, household.id, target.id);
-          if (statements.status === "saved") console.log(`${label}: card statements read (${statements.count})`);
-          if (statements.status === "failed") console.log(`${label}: card statements not read (${statements.errorCode})`);
-        }
-      } catch (error) {
-        anyFailed = true;
-        const known = error instanceof PlaidFlowError ? MESSAGES[error.code] : undefined;
-        console.log(`${label}: ${known ?? "could not start the sync"}`);
-      }
+    try {
+      const sync = await syncConnection(deps, household.id, target.id);
+      console.log(`${label}: ${describe(sync)}`);
+      if (sync.status === "FAILED") anyFailed = true;
+    } catch (error) {
+      anyFailed = true;
+      const known = error instanceof PlaidFlowError ? MESSAGES[error.code] : undefined;
+      console.log(`${label}: ${known ?? "could not start the sync"}`);
     }
     const { linked } = await runMatchingQuietly(db, household.id, { environment: getPlaidEnvironment() });
     if (linked > 0) console.log(`Matched ${linked} ${linked === 1 ? "payment" : "payments"} to bills and income.`);

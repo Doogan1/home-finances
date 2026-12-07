@@ -32,12 +32,13 @@ install_helpers() {
   units="$HOME/.config/systemd/user"
   mkdir -p "$units"
   cp ./deploy/server/systemd/home-finances-backup.service ./deploy/server/systemd/home-finances-backup.timer "$units/"
+  cp ./deploy/server/systemd/home-finances-sync.service ./deploy/server/systemd/home-finances-sync.timer "$units/"
   # Installed, never enabled here: turning automatic deploys on is the person's step.
   install -m 700 ./deploy/server/autodeploy.sh "$HF_HOME/autodeploy.sh"
   cp ./deploy/server/systemd/home-finances-autodeploy.service ./deploy/server/systemd/home-finances-autodeploy.timer "$units/"
   # Never fatal: the release is already live by now.
-  { systemctl --user daemon-reload && systemctl --user enable --now home-finances-backup.timer; } > /dev/null 2>&1 \
-    || echo "Note: could not enable the nightly backup timer (is lingering enabled? see the doc)." >&2
+  { systemctl --user daemon-reload && systemctl --user enable --now home-finances-backup.timer home-finances-sync.timer; } > /dev/null 2>&1 \
+    || echo "Note: could not enable the backup and bank sync timers (is lingering enabled? see the doc)." >&2
 }
 
 if [ "${1:-}" = "--rollback" ]; then

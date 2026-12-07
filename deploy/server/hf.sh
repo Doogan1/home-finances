@@ -8,6 +8,7 @@
 #   ~/home-finances/hf prune [--apply]                       (apply backup retention)
 #   ~/home-finances/hf users list | add | link <email> <login> | ...   (the people; see scripts/users.mts)
 #   ~/home-finances/hf preflight                             (the checklist for linking a real bank)
+#   ~/home-finances/hf sync [<id> | --all]                   (list banks, or sync one or all now; the timer runs --all)
 #   ~/home-finances/hf autodeploy status | pause | resume | retry <commit> | run [--dry-run]
 set -eu
 HF_HOME="${HF_HOME:-$HOME/home-finances}"
@@ -35,6 +36,14 @@ case "$command" in
     exec docker compose run --rm preflight npm run preflight
     ;;
   users) exec docker compose run --rm users npm run users -- "$@" ;;
+  sync)
+    # Not while a deploy is running: it restarts the database and may migrate it.
+    # The lock is only tested, then let go, so a sync never holds up a deploy.
+    exec 7> "$HF_HOME/deploy.lock"
+    flock -n 7 || { echo "A deploy is running; skipping this sync (the next one is within four hours)."; exit 0; }
+    exec 7>&-
+    exec docker compose run --rm sync npm run sync -- "$@"
+    ;;
   autodeploy)
     sub="${1:-status}"
     [ $# -gt 0 ] && shift
@@ -66,7 +75,7 @@ case "$command" in
     esac
     ;;
   *)
-    echo "Usage: hf compose <args> | backup | restore <dump> [...] | prune [--apply] | preflight | users <command> | autodeploy <...>" >&2
+    echo "Usage: hf compose <args> | backup | restore <dump> [...] | prune [--apply] | preflight | users <command> | sync [<id> | --all] | autodeploy <...>" >&2
     exit 1
     ;;
 esac

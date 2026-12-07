@@ -23,20 +23,33 @@ export type PaymentsDiffer = { ruleId: string; ruleName: string; planned: string
 /** Interest at a rate whose latest credit works out to another rate (both as text, such as "3.02"). */
 export type RateDiffer = { ruleId: string; ruleName: string; inferred: string; stated: string };
 
+/** A bank that needs a sign-in or has stopped syncing (src/features/plaid/attention.ts), already in words. */
+export type BankNotice = { connectionId: string; text: string; signIn: boolean };
+
 export function NeedsAttention({
   attention,
   questions = [],
   differ = [],
   rates = [],
+  banks = [],
 }: {
   attention: Attention;
   questions?: readonly MatchQuestion[];
   differ?: readonly PaymentsDiffer[];
   rates?: readonly RateDiffer[];
+  banks?: readonly BankNotice[];
 }) {
-  if (attentionCount(attention) + questions.length + differ.length + rates.length === 0) return <p className="muted">Nothing needs attention.</p>;
+  if (attentionCount(attention) + questions.length + differ.length + rates.length + banks.length === 0) {
+    return <p className="muted">Nothing needs attention.</p>;
+  }
   return (
     <ul className="attention">
+      {banks.map((bank) => (
+        <li key={`bank-${bank.connectionId}`}>
+          {bank.text}{" "}
+          {bank.signIn ? <Link href="/connections">Reconnect</Link> : <Link href="/transactions">See sync status</Link>}
+        </li>
+      ))}
       {questions.slice(0, QUESTIONS_SHOWN).map((q) => (
         <MatchQuestionItem key={matchKey(q)} question={q} />
       ))}

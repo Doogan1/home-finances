@@ -11,12 +11,13 @@ type Summary = {
   errorCode: string | null;
   providerStatus: string | null;
   matched?: number;
+  balances?: "saved" | "failed" | "skipped";
 };
 type Notice = { tone: "ok" | "warn" | "error"; text: string };
 
 /**
- * "Sync now" for one connection. Always an explicit click; viewing a page never
- * calls Plaid. The server decides whether it may run (one sync at a time, and
+ * "Sync now" for one connection: transactions, then balances. Always an explicit
+ * click; viewing a page never calls Plaid (the server also syncs on a timer). The server decides whether it may run (one sync at a time, and
  * at most one a minute from here) and says why in plain words when it may not.
  */
 export function SyncButton({ connectionId }: { connectionId: string }) {
@@ -46,6 +47,8 @@ export function SyncButton({ connectionId }: { connectionId: string }) {
           tone: "ok",
           text:
             `Synced: ${body.added ?? 0} new, ${body.modified ?? 0} changed, ${body.removed ?? 0} removed.` +
+            (body.balances === "saved" ? " Balances updated." : "") +
+            (body.balances === "failed" ? " The balances could not be updated this time." : "") +
             (body.matched ? ` Matched ${body.matched} to bills and income.` : ""),
         });
       }

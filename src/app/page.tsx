@@ -10,6 +10,9 @@ import { rateDiffers } from "@/features/forecast/interest";
 import { loadInterestChecks } from "@/features/forecast/interest-queries";
 import { chooseSeries, loadHouseholdForecast } from "@/features/forecast/page-data";
 import { loadPaymentAttention } from "@/features/payments/page-data";
+import { bankProblems, describeBankProblem } from "@/features/plaid/attention";
+import { getPlaidEnvironment } from "@/features/plaid/environment";
+import { listSyncStatus } from "@/features/plaid/queries";
 import { requireHouseholdOrRedirect } from "@/lib/auth/household";
 import { getDb } from "@/lib/db";
 
@@ -75,6 +78,17 @@ async function Overview({ householdId, chosen }: { householdId: string; chosen: 
       ? [{ ruleId: check.ruleId, ruleName: check.ruleName, inferred: row.inferred.toFixed(2), stated: row.stated }]
       : [];
   });
+  // Banks waiting for a sign-in, or not synced by the server for over a day. Read from the database only.
+  const now = new Date();
+  const connections = await listSyncStatus(getDb(), householdId, getPlaidEnvironment());
+  const banks = bankProblems(
+    connections.map((c) => ({ ...c, lastRunFailed: c.syncRuns[0]?.status === "FAILED" })),
+    now,
+  ).map((problem) => ({
+    connectionId: problem.connectionId,
+    text: describeBankProblem(problem, now),
+    signIn: problem.kind === "sign_in",
+  }));
 
   return (
     <>
@@ -99,7 +113,13 @@ async function Overview({ householdId, chosen }: { householdId: string; chosen: 
       <div className="split">
         <section aria-labelledby="attention-heading" className="panel">
           <h2 id="attention-heading">Needs attention</h2>
-          <NeedsAttention attention={needsAttention(data.forecast, data.input)} questions={payments.questions} differ={differ} rates={rates} />
+          <NeedsAttention
+            attention={needsAttention(data.forecast, data.input)}
+            questions={payments.questions}
+            differ={differ}
+            rates={rates}
+            banks={banks}
+          />
         </section>
         <section aria-labelledby="next-heading" className="panel">
           <h2 id="next-heading">Next 7 days</h2>

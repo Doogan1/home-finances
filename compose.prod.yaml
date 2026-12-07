@@ -116,6 +116,19 @@ services:
   # One-off: ~/home-finances/hf users <command>. Lists people, links Tailscale
   # logins, sets passwords (scripts/users.mts). It connects as the app does and
   # asks for passwords at a hidden prompt; none are passed in.
+  # One-off: fetches banks' new transactions and balances from Plaid
+  # (scripts/sync.mts). `hf sync`, and the timer home-finances-sync.timer runs
+  # `hf sync --all`. It connects as the app does.
+  sync:
+    profiles: [ops]
+    image: home-finances-tools:${RELEASE:?set by deploy/server/env.sh}
+    command: ["npm", "run", "sync", "--"]
+    environment: *app-env
+    depends_on:
+      db:
+        condition: service_healthy
+    logging: *logging
+
   users:
     profiles: [ops]
     image: home-finances-tools:${RELEASE:?set by deploy/server/env.sh}

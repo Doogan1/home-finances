@@ -76,6 +76,35 @@ describe("server shell scripts", () => {
     }
   });
 
+  it("the sync timer syncs every bank every four hours and catches up after downtime", () => {
+    const timer = readFileSync("deploy/server/systemd/home-finances-sync.timer", "utf8");
+    expect(timer).toMatch(/^OnCalendar=\*-\*-\* 00\/4:00:00$/m);
+    expect(timer).toMatch(/^Persistent=true$/m);
+    expect(timer).toMatch(/^RandomizedDelaySec=/m);
+    expect(timer).toMatch(/^WantedBy=timers\.target$/m);
+    const service = readFileSync("deploy/server/systemd/home-finances-sync.service", "utf8");
+    expect(service).toMatch(/^Type=oneshot$/m);
+    expect(service).toMatch(/^ExecStart=%h\/home-finances\/hf sync --all$/m);
+    expect(service).toMatch(/^TimeoutStartSec=/m);
+  });
+
+  it("release.sh installs and turns on the sync timer, like the backup timer", () => {
+    const release = readFileSync("deploy/server/release.sh", "utf8");
+    expect(release).toContain("home-finances-sync.service ./deploy/server/systemd/home-finances-sync.timer");
+    expect(release).toMatch(/systemctl --user enable --now [^\n]*home-finances-sync\.timer/);
+  });
+
+  it("hf sync runs the sync command in the one-off container, and not while a deploy is running", () => {
+    const hf = readFileSync("deploy/server/hf.sh", "utf8");
+    expect(hf).toContain('exec docker compose run --rm sync npm run sync -- "$@"');
+    expect(hf).toMatch(/Usage:.* \| sync \[<id> \| --all\]/);
+    const sync = hf.slice(hf.indexOf("  sync)"), hf.indexOf('exec docker compose run --rm sync'));
+    // Only checks the deploy lock (a deploy restarts the database); never holds it, so a deploy is not held up.
+    expect(sync).toContain('exec 7> "$HF_HOME/deploy.lock"');
+    expect(sync).toContain("flock -n 7");
+    expect(sync).toContain("exec 7>&-");
+  });
+
   it("release.sh takes the deploy lock before it changes anything, unless the caller holds it", () => {
     const release = readFileSync("deploy/server/release.sh", "utf8");
     expect(release).toContain('if [ "${HF_DEPLOY_LOCK_HELD:-}" != 1 ]; then');

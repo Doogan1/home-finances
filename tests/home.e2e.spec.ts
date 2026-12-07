@@ -90,6 +90,9 @@ test("Home shows each account's forecast, what needs attention and the next 7 da
   const attention = page.getByRole("region", { name: "Needs attention" });
   await expect(attention).toContainText(`E2E Home Spend goes below its cushion on ${shown(plusDays(now, 5))}`);
   await expect(attention).toContainText("E2E Home Paycheck");
+  // A seeded bank waits for a new sign-in: Home says so and links to fix it.
+  const signIn = attention.getByRole("listitem").filter({ hasText: "E2E Needs Sign-in Bank needs you to sign in again" });
+  await expect(signIn.getByRole("link", { name: "Reconnect" })).toHaveAttribute("href", "/connections");
 
   const next = page.getByRole("table", { name: "Next 7 days" });
   const paycheck = next.getByRole("row", { name: /E2E Home Paycheck/ });

@@ -12,7 +12,7 @@ type Service = {
   volumes?: unknown[];
 };
 const compose = parse(readFileSync("compose.prod.yaml", "utf8")) as { services: Record<string, Service>; volumes?: unknown };
-const { app, db, migrate, preflight, users } = compose.services;
+const { app, db, migrate, preflight, sync, users } = compose.services;
 
 const APP_ENV = [
   "APP_URL",
@@ -33,8 +33,8 @@ const APP_ENV = [
 ];
 
 describe("compose.prod.yaml", () => {
-  it("has exactly the database, the three one-off jobs and the app", () => {
-    expect(Object.keys(compose.services).sort()).toEqual(["app", "db", "migrate", "preflight", "users"]);
+  it("has exactly the database, the four one-off jobs and the app", () => {
+    expect(Object.keys(compose.services).sort()).toEqual(["app", "db", "migrate", "preflight", "sync", "users"]);
   });
 
   it("gives the app only what it reads, never the owner credentials", () => {
@@ -54,6 +54,7 @@ describe("compose.prod.yaml", () => {
     expect(migrate.ports).toBeUndefined();
     expect(preflight.ports).toBeUndefined();
     expect(users.ports).toBeUndefined();
+    expect(sync.ports).toBeUndefined();
   });
 
   it("builds the production and tools targets, tagged by release", () => {
@@ -87,6 +88,15 @@ describe("compose.prod.yaml", () => {
     expect(JSON.stringify(users)).not.toMatch(/MIGRATION_DATABASE_URL|POSTGRES_|APP_DB_PASSWORD|env_file/);
   });
 
+  it("runs the bank sync only when asked (hf sync, the sync timer), in the tools image, with the app's settings", () => {
+    expect(sync.profiles).toEqual(["ops"]);
+    expect(sync.build).toBeUndefined();
+    expect(sync.image).toBe("home-finances-tools:${RELEASE:?set by deploy/server/env.sh}");
+    expect(sync.command).toEqual(["npm", "run", "sync", "--"]);
+    expect(sync.environment).toEqual(app.environment);
+    expect(JSON.stringify(sync)).not.toMatch(/MIGRATION_DATABASE_URL|POSTGRES_|APP_DB_PASSWORD|env_file/);
+  });
+
   it("keeps the database files in the encrypted vault, and never creates the folder on demand", () => {
     expect(db.volumes).toEqual([
       {
@@ -102,6 +112,6 @@ describe("compose.prod.yaml", () => {
   });
 
   it("mounts no host folders into the other services", () => {
-    for (const service of [app, migrate, preflight, users]) expect(service.volumes).toBeUndefined();
+    for (const service of [app, migrate, preflight, sync, users]) expect(service.volumes).toBeUndefined();
   });
 });

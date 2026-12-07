@@ -225,6 +225,31 @@ for development.
 | See the app's logs | `ssh homelab home-finances/hf compose logs --tail 100 app` |
 | Back up right now | `ssh homelab home-finances/hf backup` |
 | Run the pre-flight checklist | `ssh homelab home-finances/hf preflight` |
+| Sync every bank now / see each bank's last sync | `ssh homelab home-finances/hf sync --all` / `ssh homelab home-finances/hf sync` |
+| See what the automatic bank sync did | `ssh homelab journalctl --user -u home-finances-sync -n 50` |
+
+### Automatic bank sync
+
+A systemd user timer (`home-finances-sync.timer`) runs `hf sync --all` about every
+four hours (00:00, 04:00, … plus up to 15 minutes, and once on boot if a run was
+missed). For each connected bank it fetches new transactions, then balances, then
+card statements where they are turned on, and matches new payments to bills. It
+uses only Plaid calls covered by the subscription (`/transactions/sync`,
+`/accounts/get`, `/liabilities/get`), never the per-call live balance or refresh
+products. Plaid itself re-checks each bank a few times a day, so syncing more often
+would mostly find nothing new.
+
+- `release.sh` installs it and turns it on. Turn it off with
+  `systemctl --user disable --now home-finances-sync.timer`; the next deploy turns
+  it back on.
+- A bank that needs a new sign-in is skipped (no Plaid call) and shows on Home
+  under *Needs attention*. So does a bank that has not synced for over a day,
+  whether because it keeps failing or because the timer is not running.
+- *Sync now* on Transactions does the same for one bank, right away. A per-bank
+  lease means the button and the timer never sync the same bank at once; whichever
+  comes second skips it (the timer) or says a sync is running (the button).
+- A run that finds a deploy in progress skips itself. The unit shows as failed only
+  when a bank's sync actually failed.
 
 A deploy takes a backup first, runs migrations, starts the new app and waits for
 its health check. If the new app does not come up, the previous one is restarted.
@@ -397,7 +422,7 @@ server, and the only token it ever protected was a Sandbox one, already erased.
 7. **Link the bank** (Connections → *Connect a bank*), choosing every account you
    want the first time. Then, for each account it brought in, *Use for…* the
    hand-entered account it is, and *Attach*. *Sync now* on Transactions fetches the
-   transactions.
+   transactions and balances (after that, the automatic sync keeps them current).
    From here on, do not roll back to a release older than the one that added
    attaching (see "Rollback undoes the app, not the database"); restore the
    pre-deploy backup instead.

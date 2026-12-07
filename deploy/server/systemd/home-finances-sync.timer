@@ -1,0 +1,14 @@
+[Unit]
+Description=Home Finances: sync every bank every four hours
+
+# Installed and turned on by release.sh. Turn it off with:
+#   systemctl --user disable --now home-finances-sync.timer
+# Plaid refreshes each bank itself a few times a day, and /transactions/sync and
+# /accounts/get are covered by the subscription, so more often gains little.
+[Timer]
+OnCalendar=*-*-* 00/4:00:00
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

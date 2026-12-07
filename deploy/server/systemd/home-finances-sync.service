@@ -1,0 +1,9 @@
+[Unit]
+Description=Home Finances: fetch every bank's new transactions and balances from Plaid
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/home-finances/hf sync --all
+# Each bank syncs one after another, with retries; a first sync can page a lot.
+TimeoutStartSec=20min

@@ -42,8 +42,8 @@ async function Transactions() {
   return (
     <>
       <p className="muted">
-        Transactions are fetched only when you press <strong>Sync now</strong> (or run <code>npm run sync</code>);
-        opening this page never contacts Plaid.
+        The server fetches every bank&apos;s transactions and balances about every four hours. <strong>Sync now</strong>{" "}
+        fetches one right away; opening this page never contacts Plaid.
       </p>
 
       {connections.length === 0 ? (
